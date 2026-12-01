@@ -16,17 +16,29 @@ export async function requireLocation() {
     return { ok: false };
   }
 
-  const result = await new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ ok: true, lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      (err) => resolve({ ok: false, denied: err?.code === 1 }),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
-  });
+  const getPos = (options) =>
+    new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ ok: true, lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (err) => resolve({ ok: false, denied: err?.code === 1 }),
+        options
+      );
+    });
+
+  // High-accuracy GPS can time out on desktop browsers or indoors; fall back once to network/cached location.
+  let result = await getPos({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  if (!result.ok && !result.denied) {
+    result = await getPos({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+  }
 
   if (!result.ok) {
     // Open the same "Enable location" sheet that appears when the app starts.
     window.dispatchEvent(new CustomEvent('showLocationGate', { detail: { denied: Boolean(result.denied) } }));
+    toast.error(
+      result.denied
+        ? 'Location permission blocked hai. Browser/App settings me Location Allow karein.'
+        : 'Current location nahi mil rahi hai. Phone/Browser ki Location (GPS) ON karke dobara try karein.'
+    );
   }
   return result;
 }
