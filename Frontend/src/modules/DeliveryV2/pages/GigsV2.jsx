@@ -8,6 +8,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { gigAPI } from '@food/api';
+import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
 
 function formatLocalDate(d = new Date()) {
   const year = d.getFullYear();
@@ -116,6 +117,9 @@ export default function GigsV2() {
     try {
       const res = await gigAPI.bookGig(gigId);
       if (res?.data?.success) {
+        if (res.data.data?.autoCheckedIn) {
+          useDeliveryStore.getState().setOnline(true);
+        }
         toast.success(res.data.message || 'Gig shift booked successfully!');
         fetchGigs();
         fetchMyBookings();
@@ -132,6 +136,7 @@ export default function GigsV2() {
     try {
       const res = await gigAPI.checkInGig({ gigId, bookingId });
       if (res?.data?.success) {
+        useDeliveryStore.getState().setOnline(true);
         toast.success('Checked-in to Gig shift! You are now online for orders.');
         fetchGigs();
         fetchMyBookings();

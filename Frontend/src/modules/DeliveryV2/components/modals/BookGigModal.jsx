@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Clock, MapPin, Check, Sparkles, Calendar } from 'lucide-react';
 import { toast } from 'sonner';
-import { gigAPI } from '@food/api';
+import { gigAPI, deliveryAPI } from '@food/api';
 import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
 import { requireLocation } from '@/modules/DeliveryV2/utils/requireLocation';
+import { isShiftOpen } from '@/modules/DeliveryV2/utils/gigWindow';
 
 function formatLocalDate(d) {
   const year = d.getFullYear();
@@ -12,18 +13,6 @@ function formatLocalDate(d) {
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
-
-// Shift times are IST. A booked shift is "open" from 30 min before its start until its end.
-const isShiftOpen = (gig) => {
-  if (!gig?.date || !gig?.startTime || !gig?.endTime) return false;
-  const pad = (t) => String(t).split(':').map((n) => String(Number(n) || 0).padStart(2, '0')).join(':');
-  const start = new Date(`${gig.date}T${pad(gig.startTime)}:00+05:30`);
-  const end = new Date(`${gig.date}T${pad(gig.endTime)}:00+05:30`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return false;
-  if (end <= start) end.setDate(end.getDate() + 1);
-  const now = Date.now();
-  return now >= start.getTime() - 30 * 60 * 1000 && now < end.getTime();
-};
 
 export function BookGigModal({ isOpen, onClose, onBookingComplete }) {
   const [selectedDate, setSelectedDate] = useState(() => formatLocalDate(new Date()));
@@ -33,6 +22,7 @@ export function BookGigModal({ isOpen, onClose, onBookingComplete }) {
   const [locationOk, setLocationOk] = useState(true);
   const [riderZones, setRiderZones] = useState(null);
   const coordsRef = useRef(null);
+  const isOnline = useDeliveryStore((state) => state.isOnline);
   const setOnline = useDeliveryStore((state) => state.setOnline);
 
   // Gigs are zoned by where the rider is right now, so take a fresh GPS fix every time.
@@ -90,6 +80,9 @@ export function BookGigModal({ isOpen, onClose, onBookingComplete }) {
         toast.success(res.data.message || 'Gig shift booked successfully!');
         if (res.data.data?.autoCheckedIn) {
           // Booked into a shift that is already open: online right away, nothing more to tap.
+          if (coordsRef.current) {
+            deliveryAPI.updateLocation(coordsRef.current.lat, coordsRef.current.lng, true).catch(() => {});
+          }
           setOnline(true);
           if (onBookingComplete) onBookingComplete();
           if (onClose) onClose();
@@ -102,6 +95,26 @@ export function BookGigModal({ isOpen, onClose, onBookingComplete }) {
       }
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Error booking gig shift');
+    } finally {
+      setBookingIdInProgress(null);
+    }
+  };
+
+  const handleGoOnline = async (gig) => {
+    setBookingIdInProgress(gig._id);
+    try {
+      await gigAPI.checkInGig({ gigId: gig._id, bookingId: gig.bookingId });
+      if (coordsRef.current) {
+        await deliveryAPI.updateLocation(coordsRef.current.lat, coordsRef.current.lng, true);
+      } else {
+        await deliveryAPI.updateOnlineStatus(true);
+      }
+      setOnline(true);
+      toast.success('You are now online for this shift.');
+      if (onBookingComplete) onBookingComplete();
+      if (onClose) onClose();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Unable to go online right now');
     } finally {
       setBookingIdInProgress(null);
     }
@@ -286,10 +299,21 @@ export function BookGigModal({ isOpen, onClose, onBookingComplete }) {
 
                   {/* Line 4: Full-width Green Button (Matching Screenshot 4) */}
                   {isCheckedIn ? (
-                    <div className="w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-black text-xs py-3 rounded-2xl flex items-center justify-center gap-2">
-                      <Check className="w-4 h-4 stroke-[3]" />
-                      <span>YOU ARE ONLINE FOR THIS SHIFT</span>
-                    </div>
+                    isOnline ? (
+                      <div className="w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-black text-xs py-3 rounded-2xl flex items-center justify-center gap-2">
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>YOU ARE ONLINE FOR THIS SHIFT</span>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => handleGoOnline(gig)}
+                        disabled={bookingIdInProgress === gig._id}
+                        className="w-full bg-[#00A669] hover:bg-[#008f5a] text-white font-black text-xs py-3.5 rounded-2xl shadow-lg shadow-[#00A669]/25 active:scale-95 transition-all flex items-center justify-center gap-2"
+                      >
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>{bookingIdInProgress === gig._id ? 'GOING ONLINE...' : 'GO ONLINE FOR THIS SHIFT'}</span>
+                      </button>
+                    )
                   ) : isBooked ? (
                     <>
                     <div className="w-full bg-gray-50 text-gray-600 border border-gray-200 font-bold text-[11px] py-3 rounded-2xl text-center">

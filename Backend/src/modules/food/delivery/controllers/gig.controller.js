@@ -86,9 +86,17 @@ const TERMINAL_ORDER_STATUSES = [
 ];
 const CHECK_IN_EARLY_MINUTES = 30;
 
-/** Helper: "8:0" / "08:00" -> "08:00" */
+/** Helper: parse "8:0", "08:00", "22;00", "22.00", "10:00 PM" -> "HH:MM" (24h) */
 function normalizeTime(value) {
-  const [h, m] = String(value || '').split(':').map((n) => Number(n) || 0);
+  const raw = String(value || '').trim();
+  const match = raw.match(/(\d{1,2})\D+(\d{1,2})(?:\s*(am|pm))?/i);
+  let h = match ? Number(match[1]) : Number(raw.replace(/\D/g, '')) || 0;
+  let m = match ? Number(match[2]) : 0;
+  const meridiem = match?.[3]?.toLowerCase();
+  if (meridiem === 'pm' && h < 12) h += 12;
+  if (meridiem === 'am' && h === 12) h = 0;
+  h = Math.min(23, Math.max(0, h));
+  m = Math.min(59, Math.max(0, m));
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -923,8 +931,8 @@ export async function adminCreateGigController(req, res) {
       zoneName: finalZone,
       title: title.trim(),
       shiftType: shiftType || 'MORNING',
-      startTime: startTime.trim(),
-      endTime: endTime.trim(),
+      startTime: normalizeTime(startTime),
+      endTime: normalizeTime(endTime),
       date: date || getTodayDateString(),
       basePay: Number(basePay) || 300,
       incentiveBonus: Number(incentiveBonus) || 50,
@@ -984,6 +992,8 @@ export async function adminUpdateGigController(req, res) {
     const updateData = Object.fromEntries(
       Object.entries(req.body || {}).filter(([key]) => allowed.includes(key))
     );
+    if (updateData.startTime !== undefined) updateData.startTime = normalizeTime(updateData.startTime);
+    if (updateData.endTime !== undefined) updateData.endTime = normalizeTime(updateData.endTime);
 
     const gig = await Gig.findByIdAndUpdate(id, { $set: updateData }, { new: true });
     if (!gig) {

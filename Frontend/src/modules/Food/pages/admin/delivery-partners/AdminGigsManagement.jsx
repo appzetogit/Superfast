@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { gigAPI, adminAPI } from '@food/api';
+import { normalizeTime } from '@/modules/DeliveryV2/utils/gigWindow';
 
 const DEFAULT_ZONES = ['ALL ZONES'];
 
@@ -196,8 +197,8 @@ export default function AdminGigsManagement() {
       zoneName: gig.zoneName,
       title: gig.title,
       shiftType: gig.shiftType || 'MORNING',
-      startTime: gig.startTime,
-      endTime: gig.endTime,
+      startTime: normalizeTime(gig.startTime),
+      endTime: normalizeTime(gig.endTime),
       date: gig.date,
       basePay: gig.basePay,
       incentiveBonus: gig.incentiveBonus,
@@ -211,9 +212,14 @@ export default function AdminGigsManagement() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
+    const payload = {
+      ...formData,
+      startTime: normalizeTime(formData.startTime),
+      endTime: normalizeTime(formData.endTime),
+    };
     try {
       if (isEditing && editingGigId) {
-        const res = await gigAPI.adminUpdateGig(editingGigId, formData);
+        const res = await gigAPI.adminUpdateGig(editingGigId, payload);
         if (res?.data?.success) {
           toast.success('Gig updated successfully');
           setShowModal(false);
@@ -222,7 +228,7 @@ export default function AdminGigsManagement() {
           toast.error(res?.data?.message || 'Failed to update gig');
         }
       } else {
-        const res = await gigAPI.adminCreateGig(formData);
+        const res = await gigAPI.adminCreateGig(payload);
         if (res?.data?.success) {
           toast.success('New Gig shift created and published!');
           const createdGig = res?.data?.data?.gig;
@@ -879,22 +885,20 @@ export default function AdminGigsManagement() {
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 mb-1">Start Time (HH:MM)</label>
                   <input
-                    type="text"
+                    type="time"
                     required
                     value={formData.startTime}
                     onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
-                    placeholder="09:55"
                     className="w-full bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 mb-1">End Time (HH:MM)</label>
                   <input
-                    type="text"
+                    type="time"
                     required
                     value={formData.endTime}
                     onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
-                    placeholder="16:00"
                     className="w-full bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold outline-none"
                   />
                 </div>

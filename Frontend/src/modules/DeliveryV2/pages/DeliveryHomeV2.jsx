@@ -958,19 +958,18 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                         return;
                       }
 
-                      if (activeBooking.status === 'booked') {
-                        await gigAPI.checkInGig({ bookingId: activeBooking._id });
-                      }
+                      // Re-confirm check-in & availability on the server even if already checked_in
+                      // (catches adminForceOffline and ensures DB availabilityStatus is 'online').
+                      await gigAPI.checkInGig({ bookingId: activeBooking._id });
+                      await deliveryAPI.updateLocation(loc.lat, loc.lng, true);
 
-                      toggleOnline();
-                      deliveryAPI.updateLocation(loc.lat, loc.lng, true).catch(() => { });
+                      useDeliveryStore.getState().setOnline(true);
                       toast.success('Online! Checked-in to your Gig shift.');
                     } catch (err) {
-                      toast.error(err?.response?.data?.message || 'Please book a gig shift first to go online.');
-                      setShowBookGigModal(true);
+                      toast.error(err?.response?.data?.message || 'Online nahi ja paaye. Kripya dobara try karein.');
                     }
                   } else {
-                    toggleOnline();
+                    useDeliveryStore.getState().setOnline(false);
                     deliveryAPI.updateOnlineStatus(false).catch(() => { });
                   }
                 }}
