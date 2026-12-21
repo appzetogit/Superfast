@@ -151,11 +151,19 @@ router.patch('/delivery-cash-limit', adminController.updateDeliveryCashLimit);
 router.get('/delivery-emergency-help', adminController.getEmergencyHelp);
 router.put('/delivery-emergency-help', adminController.createOrUpdateEmergencyHelp);
 
-// ----- Withdrawals (admin) -----
+// ----- Withdrawals & Admin-initiated Restaurant Payouts -----
 router.get('/withdrawals', adminController.getWithdrawals);
 router.patch('/withdrawals/:id', adminController.updateWithdrawalStatus);
+router.get('/restaurant-payouts', adminController.getRestaurantPayoutBalances);
+router.post('/restaurant-payouts/request', adminController.createAdminRestaurantPayoutRequest);
+router.post('/restaurant-payouts/:id/pay', adminController.payAcceptedAdminPayoutRequest);
+router.patch('/restaurant-payouts/:id/cancel', adminController.cancelAdminPayoutRequest);
 router.get('/delivery/withdrawals', adminController.getDeliveryWithdrawals);
 router.patch('/delivery/withdrawals/:id', adminController.updateDeliveryWithdrawalStatus);
+router.get('/delivery-payouts', adminController.getDeliveryPayoutBalances);
+router.post('/delivery-payouts/request', adminController.createAdminDeliveryPayoutRequest);
+router.post('/delivery-payouts/:id/pay', adminController.payAcceptedAdminDeliveryPayoutRequest);
+router.patch('/delivery-payouts/:id/cancel', adminController.cancelAdminDeliveryPayoutRequest);
 router.get('/delivery/cash-limit-settlements', adminController.getCashLimitSettlements);
 
 // ----- Delivery partners & general -----

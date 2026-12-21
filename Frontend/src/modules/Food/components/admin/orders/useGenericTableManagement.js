@@ -95,7 +95,7 @@ export function useGenericTableManagement(data, title, searchFields = []) {
       doc.addFileToVFS("NotoSansDevanagari.ttf", NotoSansDevanagariBase64);
       doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "normal");
       doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "bold");
-      doc.setFont("NotoSansDevanagari", "normal");
+      doc.setFont("helvetica", "normal");
 
       // Add title
       doc.setFontSize(18)
@@ -172,7 +172,7 @@ export function useGenericTableManagement(data, title, searchFields = []) {
             textColor: 255,
             fontStyle: 'bold',
             fontSize: 10,
-            font: "NotoSansDevanagari"
+            font: "helvetica"
           },
           bodyStyles: {
             fontSize: 9,

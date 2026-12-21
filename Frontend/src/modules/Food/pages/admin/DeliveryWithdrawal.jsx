@@ -17,6 +17,8 @@ const debugError = (...args) => {}
 const TABS = [
   { key: "All", label: "All" },
   { key: "Pending", label: "Pending" },
+  { key: "Awaiting Delivery", label: "Awaiting Delivery" },
+  { key: "Accepted By Delivery", label: "Accepted By Delivery" },
   { key: "Approved", label: "Approved" },
   { key: "Rejected", label: "Rejected" },
 ]
@@ -81,7 +83,9 @@ export default function DeliveryWithdrawal() {
 
   const getStatusBadge = (status) => {
     if (status === "Approved" || status === "Processed") return "bg-green-100 text-green-700"
-    if (status === "Pending") return "bg-amber-100 text-amber-700"
+    if (status === "Accepted By Delivery") return "bg-emerald-100 text-emerald-700"
+    if (status === "Awaiting Delivery") return "bg-amber-100 text-amber-700"
+    if (status === "Pending") return "bg-blue-100 text-blue-700"
     if (status === "Rejected") return "bg-red-100 text-red-700"
     return "bg-slate-100 text-slate-700"
   }
@@ -263,7 +267,7 @@ export default function DeliveryWithdrawal() {
                             >
                               <Eye className="w-4 h-4 text-amber-600" />
                             </button>
-                            {req.status === "Pending" && (
+                            {(req.status === "Pending" || req.status === "Accepted By Delivery") && (
                               <>
                                 <button
                                   onClick={() => handleApprove(req.id)}

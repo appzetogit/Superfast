@@ -238,7 +238,7 @@ export const verifyUserOtpAndLogin = async (
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
 
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({
@@ -281,7 +281,7 @@ export const adminLogin = async (email, password) => {
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
 
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({
@@ -377,7 +377,7 @@ export const verifyRestaurantOtpAndLogin = async (phone, otp, fcmToken, platform
   const payload = { userId: restaurant._id.toString(), role: ROLES.RESTAURANT };
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({
@@ -498,7 +498,7 @@ export const verifyDeliveryOtpAndLogin = async (phone, otp, fcmToken, platform) 
   };
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({
@@ -1042,7 +1042,7 @@ export const refreshAccessToken = async (token) => {
     if (!u || u.isActive === false) {
       throw new AuthError("User account is deactivated");
     }
-  } else if (payload?.role === "ADMIN") {
+  } else if (payload?.role === "ADMIN" || payload?.role === "SUB_ADMIN") {
     const a = await FoodAdmin.findById(payload.userId).select("isActive").lean();
     if (!a || a.isActive === false) {
       throw new AuthError("Admin account is deactivated");
@@ -1059,7 +1059,7 @@ export const refreshAccessToken = async (token) => {
   // valid until it expires naturally (avoids races between parallel requests / devices).
   let nextRefreshToken = token;
   try {
-    const totalMs = ms(config.jwtRefreshExpiresIn || "30d");
+    const totalMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
     const remainingMs = (Number(payload?.exp) || 0) * 1000 - Date.now();
     if (remainingMs < totalMs / 2) {
       nextRefreshToken = signRefreshToken({ userId: payload.userId, role: payload.role });

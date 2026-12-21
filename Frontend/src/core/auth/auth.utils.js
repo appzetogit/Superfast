@@ -105,26 +105,29 @@ export function getCurrentUserRole(module = null) {
   if (module) {
     const token = getModuleToken(module);
     if (!token) return null;
-    
+
     if (isTokenExpired(token)) {
-      // Token expired, clear it
-      clearModuleAuth(module);
-      return null;
+      const refreshToken = getModuleRefreshToken(module);
+      if (!refreshToken || isTokenExpired(refreshToken)) {
+        clearModuleAuth(module);
+        return null;
+      }
     }
-    
+
     return getRoleFromToken(token);
   }
-  
+
   // Legacy: check all modules and return the first valid role found
   // This is for backward compatibility but should be avoided
   const modules = ['user', 'restaurant', 'delivery', 'admin'];
   for (const mod of modules) {
     const token = getModuleToken(mod);
-    if (token && !isTokenExpired(token)) {
+    const refreshToken = getModuleRefreshToken(mod);
+    if (token && (!isTokenExpired(token) || (refreshToken && !isTokenExpired(refreshToken)))) {
       return getRoleFromToken(token);
     }
   }
-  
+
   return null;
 }
 
@@ -136,12 +139,15 @@ export function getCurrentUserRole(module = null) {
 export function isModuleAuthenticated(module) {
   const token = getModuleToken(module);
   if (!token) return false;
-  
+
   if (isTokenExpired(token)) {
-    clearModuleAuth(module);
-    return false;
+    const refreshToken = getModuleRefreshToken(module);
+    if (!refreshToken || isTokenExpired(refreshToken)) {
+      clearModuleAuth(module);
+      return false;
+    }
   }
-  
+
   return true;
 }
 

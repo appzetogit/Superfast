@@ -2088,7 +2088,8 @@ export async function calculateOrder(userId, dto) {
             Math.min(subtotal, Math.floor(Number(offer.discountValue) || 0)),
           );
         }
-        appliedCoupon = { code: codeRaw, discount };
+        const discountBearer = offer.restaurantId ? 'restaurant' : 'admin';
+        appliedCoupon = { code: codeRaw, discount, discountBearer };
       } else if (codeRaw) {
         if (!perUserOk) throw new ValidationError("You have already used this coupon maximum allowed times.");
         if (!usageOk) throw new ValidationError("This coupon usage limit has been reached.");
@@ -2155,6 +2156,7 @@ export async function calculateOrder(userId, dto) {
       deliveryFee: selectedDeliveryFee,
       platformFee,
       discount,
+      discountBearer: appliedCoupon?.discountBearer || 'admin',
       total,
       currency: "INR",
       couponCode: appliedCoupon?.code || codeRaw || null,
@@ -2387,6 +2389,7 @@ export async function createOrder(userId, dto) {
     normalizedPricing.deliveryFee = serverDeliveryFee;
     normalizedPricing.platformFee = Number(serverPricing.platformFee || 0);
     normalizedPricing.discount = Number(serverPricing.discount || 0);
+    normalizedPricing.discountBearer = serverPricing.discountBearer || 'admin';
     normalizedPricing.total = Math.max(
       0,
       normalizedPricing.subtotal +
@@ -2442,9 +2445,17 @@ export async function createOrder(userId, dto) {
   const dLat = dto.address?.location?.coordinates?.[1] ?? dto.address?.latitude ?? dto.address?.lat;
   const dLng = dto.address?.location?.coordinates?.[0] ?? dto.address?.longitude ?? dto.address?.lng;
 
-  if (Number.isFinite(rLat) && Number.isFinite(rLng) && Number.isFinite(dLat) && Number.isFinite(dLng)) {
-    const d = haversineKm(rLat, rLng, dLat, dLng);
-    if (Number.isFinite(d) && d > 0) {
+  const isValidPoint = (lat, lng) =>
+    Number.isFinite(Number(lat)) &&
+    Number.isFinite(Number(lng)) &&
+    !(Number(lat) === 0 && Number(lng) === 0) &&
+    Math.abs(Number(lat)) <= 90 &&
+    Math.abs(Number(lng)) <= 180;
+
+  if (isValidPoint(rLat, rLng) && isValidPoint(dLat, dLng)) {
+    const d = haversineKm(Number(rLat), Number(rLng), Number(dLat), Number(dLng));
+    // Guard against bogus coordinates (> 100 km) so rider earning cannot explode.
+    if (Number.isFinite(d) && d > 0 && d <= 100) {
       distanceKm = Math.round(d * 10) / 10;
     }
   }
@@ -2506,12 +2517,18 @@ export async function createOrder(userId, dto) {
 
   normalizedPricing.restaurantCommission = restaurantCommission || 0;
 
+  const adminDiscount =
+    normalizedPricing.discountBearer === 'restaurant'
+      ? 0
+      : (Number.isFinite(normalizedPricing.discount) ? normalizedPricing.discount : 0);
+
   const platformProfit = Math.max(
     0,
     (Number.isFinite(normalizedPricing.deliveryFee) ? normalizedPricing.deliveryFee : 0) +
     (Number.isFinite(normalizedPricing.platformFee) ? normalizedPricing.platformFee : 0) +
     restaurantCommission -
-    riderEarning,
+    riderEarning -
+    adminDiscount,
   );
 
   const dispatchPlan = {
@@ -4697,10 +4714,15 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
   enqueueOrderEvent('delivery_completed', {
     orderMongoId: order._id?.toString?.(),
     orderId: order.orderId,
+    restaurantId: order.restaurantId,
     deliveryPartnerId,
-    payMethod,
+    paymentMethod: payMethod,
     prevPayStatus,
-    paymentStatus: order.payment?.status
+    paymentStatus: order.payment?.status,
+    riderEarning: order.riderEarning || 0,
+    platformProfit: order.platformProfit || 0,
+    commissionAmount: order.pricing?.restaurantCommission || 0,
+    total: order.pricing?.total || 0
   });
 
   // Trigger 4: Order Delivered -> Notify User & Restaurant

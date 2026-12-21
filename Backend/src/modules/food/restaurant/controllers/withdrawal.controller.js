@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { sendResponse, sendError } from '../../../../utils/response.js';
 import { FoodRestaurantWithdrawal } from '../models/foodRestaurantWithdrawal.model.js';
 import { FoodRestaurant } from '../models/restaurant.model.js';
@@ -5,6 +6,7 @@ import { getRestaurantFinance } from '../services/restaurantFinance.service.js';
 import { autoPayWithdrawal, checkPayoutReady } from '../../../../core/payments/services/autoPayout.service.js';
 import { logger } from '../../../../utils/logger.js';
 import { notifyAdminEvent } from '../../../../core/notifications/adminAlert.service.js';
+import { FoodNotification } from '../../../../core/notifications/models/notification.model.js';
 
 export const createWithdrawalRequestController = async (req, res, next) => {
     try {
@@ -96,6 +98,98 @@ export const listMyWithdrawalsController = async (req, res, next) => {
             .lean();
 
         return sendResponse(res, 200, 'Withdrawals fetched successfully', withdrawals);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const respondToAdminPayoutRequestController = async (req, res, next) => {
+    try {
+        const restaurantId = req.user?.userId;
+        const { id } = req.params;
+        const action = String(req.body?.action || '').trim().toLowerCase();
+        const note = String(req.body?.note || '').trim();
+
+        if (!restaurantId) return sendError(res, 401, 'Restaurant authentication required');
+        if (!id || !mongoose.Types.ObjectId.isValid(id)) return sendError(res, 400, 'Invalid payout request ID');
+        if (!['accept', 'reject'].includes(action)) {
+            return sendError(res, 400, 'Action must be accept or reject');
+        }
+
+        const now = new Date();
+        const nextStatus = action === 'accept' ? 'accepted_by_restaurant' : 'rejected';
+        const update = action === 'accept'
+            ? {
+                status: nextStatus,
+                restaurantAcceptedAt: now,
+                restaurantResponseNote: note
+            }
+            : {
+                status: nextStatus,
+                restaurantRejectedAt: now,
+                processedAt: now,
+                rejectionReason: note || 'Declined by restaurant',
+                restaurantResponseNote: note
+            };
+
+        const updated = await FoodRestaurantWithdrawal.findOneAndUpdate(
+            { _id: id, restaurantId, initiatedBy: 'admin', status: 'awaiting_restaurant' },
+            { $set: update },
+            { new: true }
+        ).lean();
+
+        if (!updated) {
+            const existing = await FoodRestaurantWithdrawal.findOne({ _id: id, restaurantId }).select('status initiatedBy').lean();
+            if (!existing) return sendError(res, 404, 'Payout request not found');
+            if (existing.initiatedBy !== 'admin') return sendError(res, 400, 'Only admin-initiated payout requests can be responded to');
+            return sendError(res, 400, `Payout request is already ${existing.status}`);
+        }
+
+        // Sync the linked restaurant inbox notification so the UI shows the updated decision immediately.
+        await FoodNotification.updateMany(
+            {
+                ownerType: 'RESTAURANT',
+                ownerId: new mongoose.Types.ObjectId(String(restaurantId)),
+                'metadata.withdrawalId': String(id)
+            },
+            {
+                $set: {
+                    'metadata.status': nextStatus,
+                    isRead: true,
+                    readAt: now
+                }
+            }
+        ).catch((err) => logger.warn(`Failed to sync payout notification status (${id}): ${err.message}`));
+
+        try {
+            const restaurant = await FoodRestaurant.findById(restaurantId).select('restaurantName ownerPhone').lean();
+            const name = restaurant?.restaurantName || 'Restaurant';
+            void notifyAdminEvent({
+                type: action === 'accept' ? 'restaurant_payout_accepted' : 'restaurant_payout_declined',
+                title: action === 'accept' ? '✅ Restaurant Accepted Payout Request' : '❌ Restaurant Declined Payout Request',
+                message: action === 'accept'
+                    ? `${name} accepted the payout request of ₹${updated.amount}. You can now complete the payment.`
+                    : `${name} declined the payout request of ₹${updated.amount}${note ? `: ${note}` : '.'}`,
+                link: '/admin/food/restaurant-payouts',
+                entityId: String(updated._id),
+                metadata: {
+                    restaurantId: String(restaurantId),
+                    restaurantName: name,
+                    phone: restaurant?.ownerPhone || '',
+                    amount: updated.amount,
+                    status: nextStatus
+                }
+            });
+        } catch (err) {
+            logger.warn(`Admin notify failed (payout response ${id}): ${err.message}`);
+        }
+
+        return sendResponse(
+            res,
+            200,
+            action === 'accept' ? 'Payout request accepted. Admin can now release your payment.' : 'Payout request declined.',
+            updated
+        );
     } catch (error) {
         next(error);
     }

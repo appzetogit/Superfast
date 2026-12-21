@@ -59,6 +59,21 @@ function resolveWindow(order, mode) {
   return { start, end: final ? closedMs : null, final }
 }
 
+/** Format total and delivery elapsed durations for table exports (PDF/Excel/CSV). */
+export function getOrderTimerLabels(order, nowMs = Date.now()) {
+  const totalWin = resolveWindow(order, "total")
+  const deliveryWin = resolveWindow(order, "delivery")
+
+  const totalText = totalWin
+    ? formatElapsed((totalWin.final && totalWin.end !== null ? totalWin.end : nowMs) - totalWin.start)
+    : ""
+  const deliveryText = deliveryWin
+    ? formatElapsed((deliveryWin.final && deliveryWin.end !== null ? deliveryWin.end : nowMs) - deliveryWin.start)
+    : ""
+
+  return { totalText, deliveryText }
+}
+
 export default function OrderElapsedTimer({ order, mode = "total", className = "" }) {
   const win = resolveWindow(order, mode)
   const start = win?.start ?? null

@@ -232,6 +232,8 @@ export const adminSidebarMenu = [
     label: "TRANSACTION MANAGEMENT",
     permissionKey: "wallet",
     items: [
+      { type: "link", label: "Restaurant Payouts", path: "/admin/food/restaurant-payouts", icon: "Wallet", permissionKey: "wallet" },
+      { type: "link", label: "Delivery Payouts", path: "/admin/food/delivery-payouts", icon: "Wallet", permissionKey: "wallet" },
       { type: "link", label: "Restaurant Withdraws", path: "/admin/food/restaurant-withdraws", icon: "CreditCard", permissionKey: "wallet" },
     ],
   },

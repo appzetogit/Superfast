@@ -67,31 +67,46 @@ export const authMiddleware = (req, res, next) => {
             FoodUser.findById(decoded.userId).select('isActive').lean().then((doc) => {
                 if (!doc || doc.isActive === false) return sendError(res, 401, 'User account is deactivated');
                 next();
-            }).catch(() => sendError(res, 401, 'Authentication failed'));
+            }).catch((err) => {
+                console.error('[authMiddleware] USER lookup failed:', err?.message);
+                return sendError(res, 503, 'Service temporarily unavailable');
+            });
             return;
         } else if (decoded.role === 'RESTAURANT') {
             FoodRestaurant.findById(decoded.userId).select('status').lean().then((doc) => {
                 if (!doc) return sendError(res, 401, 'Restaurant account not found');
                 next();
-            }).catch(() => sendError(res, 401, 'Authentication failed'));
+            }).catch((err) => {
+                console.error('[authMiddleware] RESTAURANT lookup failed:', err?.message);
+                return sendError(res, 503, 'Service temporarily unavailable');
+            });
             return;
         } else if (decoded.role === 'DELIVERY_PARTNER') {
             FoodDeliveryPartner.findById(decoded.userId).select('status').lean().then((doc) => {
                 if (!doc || doc.status === 'rejected') return sendError(res, 401, 'Delivery Partner account is rejected');
                 next();
-            }).catch(() => sendError(res, 401, 'Authentication failed'));
+            }).catch((err) => {
+                console.error('[authMiddleware] DELIVERY_PARTNER lookup failed:', err?.message);
+                return sendError(res, 503, 'Service temporarily unavailable');
+            });
             return;
         } else if (decoded.role === 'SELLER') {
             Seller.findById(decoded.userId).select('isActive').lean().then((doc) => {
                 if (!doc || doc.isActive === false) return sendError(res, 401, 'Seller account is deactivated');
                 next();
-            }).catch(() => sendError(res, 401, 'Authentication failed'));
+            }).catch((err) => {
+                console.error('[authMiddleware] SELLER lookup failed:', err?.message);
+                return sendError(res, 503, 'Service temporarily unavailable');
+            });
             return;
         } else if (decoded.role === 'SUB_ADMIN') {
             FoodAdmin.findById(decoded.userId).select('isActive').lean().then((doc) => {
                 if (!doc || doc.isActive === false) return sendError(res, 401, 'Sub-Admin account is deactivated');
                 next();
-            }).catch(() => sendError(res, 401, 'Authentication failed'));
+            }).catch((err) => {
+                console.error('[authMiddleware] SUB_ADMIN lookup failed:', err?.message);
+                return sendError(res, 503, 'Service temporarily unavailable');
+            });
             return;
         }
         

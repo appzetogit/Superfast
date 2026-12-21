@@ -959,18 +959,36 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
   try {
     const pickupLoc = order.pickupPoints?.[0]?.location?.coordinates || order.restaurantLocation?.coordinates;
     const delivLoc = order.deliveryAddress?.location?.coordinates;
+    const isValidCoordPair = (coords) =>
+      Array.isArray(coords) &&
+      coords.length >= 2 &&
+      Number.isFinite(Number(coords[0])) &&
+      Number.isFinite(Number(coords[1])) &&
+      !(Number(coords[0]) === 0 && Number(coords[1]) === 0) &&
+      Math.abs(Number(coords[1])) <= 90 &&
+      Math.abs(Number(coords[0])) <= 180;
+
     let distKm = Number(order.distanceKm || order.deliveryDistanceKm || 0);
-    if (pickupLoc && delivLoc && Array.isArray(pickupLoc) && Array.isArray(delivLoc)) {
+    if (isValidCoordPair(pickupLoc) && isValidCoordPair(delivLoc)) {
+      const pLng = Number(pickupLoc[0]);
+      const pLat = Number(pickupLoc[1]);
+      const dLng = Number(delivLoc[0]);
+      const dLat = Number(delivLoc[1]);
       const R = 6371;
-      const dLat = (delivLoc[1] - pickupLoc[1]) * Math.PI / 180;
-      const dLon = (delivLoc[0] - pickupLoc[0]) * Math.PI / 180;
-      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(pickupLoc[1] * Math.PI / 180) * Math.cos(delivLoc[1] * Math.PI / 180) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const dLatRad = (dLat - pLat) * Math.PI / 180;
+      const dLonRad = (dLng - pLng) * Math.PI / 180;
+      const a = Math.sin(dLatRad / 2) * Math.sin(dLatRad / 2) + Math.cos(pLat * Math.PI / 180) * Math.cos(dLat * Math.PI / 180) * Math.sin(dLonRad / 2) * Math.sin(dLonRad / 2);
       const calculatedDist = R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-      if (calculatedDist > 0) distKm = calculatedDist;
+      // Reject absurd distances caused by swapped/placeholder coordinates (> 50 km).
+      if (Number.isFinite(calculatedDist) && calculatedDist > 0 && calculatedDist <= 50) {
+        distKm = calculatedDist;
+      }
     }
-    const calculatedEarning = await foodTransactionService.getRiderEarning(distKm, order?.pricing?.deliveryFee || 0);
-    if (calculatedEarning > 0) {
-      order.riderEarning = calculatedEarning;
+    if (Number.isFinite(distKm) && distKm >= 0 && distKm <= 50 && !(Number(order.riderEarning) > 0 && distKm === 0)) {
+      const calculatedEarning = await foodTransactionService.getRiderEarning(distKm, order?.pricing?.deliveryFee || 0);
+      if (calculatedEarning > 0 && (!order.riderEarning || order.riderEarning <= 0)) {
+        order.riderEarning = calculatedEarning;
+      }
     }
   } catch (_) {}
 

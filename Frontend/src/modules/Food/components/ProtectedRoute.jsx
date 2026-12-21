@@ -37,7 +37,8 @@ export default function ProtectedRoute({ children, requiredRole, loginPath }) {
     if (userStr) {
       try { user = JSON.parse(userStr); } catch (e) {}
     }
-    if (!isProfileNameComplete(user)) {
+    // Only clear auth & redirect if a user profile object was actually stored and its name is incomplete.
+    if (user && !isProfileNameComplete(user)) {
       clearModuleAuth("user");
       return <Navigate to={effectiveLoginPath} state={{ from: location.pathname }} replace />;
     }

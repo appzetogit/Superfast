@@ -26,20 +26,24 @@ export const ActionSlider = ({
   }, [disabled]);
 
   const handleDrag = (event, info) => {
-    if (disabled || isSuccess) return;
-    
-    const containerWidth = containerRef.current?.offsetWidth || 300;
+    const containerEl = containerRef.current;
+    if (disabled || isSuccess || !containerEl) return;
+
+    const containerWidth = containerEl.offsetWidth || 300;
     const handleWidth = 56; // w-14
-    const totalPath = containerWidth - handleWidth - 12; // p-1.5 = 6px each side
-    
-    const currentProgress = Math.min(1, Math.max(0, (info.point.x - containerRef.current.getBoundingClientRect().left) / totalPath));
+    const totalPath = Math.max(1, containerWidth - handleWidth - 12); // p-1.5 = 6px each side
+    const rectLeft = containerEl.getBoundingClientRect().left;
+    const pointX = info?.point?.x ?? 0;
+
+    const currentProgress = Math.min(1, Math.max(0, (pointX - rectLeft) / totalPath));
     setProgress(currentProgress);
   };
 
   const handleDragEnd = async (event, info) => {
-    if (disabled || isSuccess) return;
+    if (disabled || isSuccess || !containerRef.current) return;
 
-    if (progress > 0.8 || info.offset.x > 150) {
+    const offsetX = info?.offset?.x ?? 0;
+    if (progress > 0.8 || offsetX > 150) {
       setIsSuccess(true);
       setProgress(1);
       if (onConfirm) {

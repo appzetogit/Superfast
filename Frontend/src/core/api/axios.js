@@ -1,57 +1,93 @@
 import axios from 'axios';
 import { sanitizeApiError } from '../../services/api/friendlyError';
+import {
+    resolveApiBaseURL,
+    normalizeAuthModule,
+    getEffectiveClientPath,
+    getAccessTokenForModule,
+    getRefreshTokenForModule,
+    clearModuleAuthStorage,
+    refreshAccessTokenForModule,
+} from '../../services/api/tokenRefresh';
 
 const axiosInstance = axios.create({
-    baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1',
+    baseURL: resolveApiBaseURL(),
     headers: {
         'Content-Type': 'application/json',
     },
 });
 
-const getCustomerToken = () =>
-    localStorage.getItem('auth_customer') ||
-    localStorage.getItem('user_accessToken') ||
-    null;
+function detectModuleFromPath(path = '') {
+    const p = String(path || '').toLowerCase();
+    if (p.startsWith('/seller')) return 'seller';
+    if (p.startsWith('/admin') || p.startsWith('/food/admin')) return 'admin';
+    if ((p.startsWith('/food/restaurant') || p.startsWith('/restaurant')) && !p.startsWith('/food/restaurants')) {
+        return 'restaurant';
+    }
+    if (p.startsWith('/delivery') || p.startsWith('/food/delivery')) return 'delivery';
+    if (p.startsWith('/customer') || p.startsWith('/food/user') || p.startsWith('/quick')) return 'user';
+    return null;
+}
+
+function detectModuleFromRequestUrl(url = '') {
+    const u = String(url || '').toLowerCase();
+    if (u.startsWith('/seller')) return 'seller';
+    if (u.startsWith('/admin') || u.startsWith('/food/admin')) return 'admin';
+    if ((u.startsWith('/food/restaurant') || u.startsWith('/restaurant')) && !u.startsWith('/food/restaurants')) {
+        return 'restaurant';
+    }
+    if (u.startsWith('/delivery') || u.startsWith('/food/delivery')) return 'delivery';
+    if (
+        u.startsWith('/user') ||
+        u.startsWith('/customer') ||
+        u.startsWith('/cart') ||
+        u.startsWith('/wishlist') ||
+        u.startsWith('/categories') ||
+        u.startsWith('/products') ||
+        u.startsWith('/quick-commerce') ||
+        u.startsWith('/auth') ||
+        u.startsWith('/food/auth')
+    ) {
+        return 'user';
+    }
+    return null;
+}
+
+function getLoginPathForModule(module) {
+    const mod = normalizeAuthModule(module);
+    if (mod === 'seller') return '/seller/auth';
+    if (mod === 'admin') return '/admin/login';
+    if (mod === 'delivery') return '/food/delivery/login';
+    if (mod === 'restaurant') return '/food/restaurant/login';
+    return '/user/auth/login';
+}
+
+function shouldRedirectToLogin(module, effectivePath) {
+    const mod = normalizeAuthModule(module);
+    if (mod === 'seller' || mod === 'admin' || mod === 'delivery' || mod === 'restaurant') {
+        return true;
+    }
+    const p = String(effectivePath || '').toLowerCase();
+    return p !== '/' && !p.startsWith('/quick') && !p.startsWith('/user/auth');
+}
 
 // Request interceptor for API calls
 axiosInstance.interceptors.request.use(
     (config) => {
-        let token = null;
-        const url = config.url;
-        const pagePath = window.location.pathname;
+        const url = config.url || '';
+        const pagePath = getEffectiveClientPath();
 
-        // Determination strategy: 
-        // 1. If we are on a module-specific page (e.g. /seller/dashboard), prioritize that module's token
-        // This is crucial for shared APIs like /products or /admin/categories
-        if (pagePath.startsWith('/seller')) {
-            token = localStorage.getItem('auth_seller');
-        } else if (pagePath.startsWith('/admin')) {
-            token = localStorage.getItem('auth_admin');
-        } else if (pagePath.startsWith('/delivery')) {
-            token = localStorage.getItem('auth_delivery');
-        } else if (pagePath.startsWith('/customer')) {
-            token = getCustomerToken();
-        }
+        // Determination strategy:
+        // 1. Explicit contextModule passed by caller (e.g. AuthContext)
+        // 2. Module-specific page path (hash-aware for WebView/APK HashRouter)
+        // 3. Request URL prefix fallback
+        const moduleFromConfig = config.contextModule ? normalizeAuthModule(config.contextModule) : null;
+        const moduleFromPage = detectModuleFromPath(pagePath);
+        const moduleFromUrl = detectModuleFromRequestUrl(url);
+        const resolvedModule = moduleFromConfig || moduleFromPage || moduleFromUrl || 'user';
+        config.contextModule = resolvedModule;
 
-        // 2. Fallback to URL-based detection
-        if (!token) {
-            if (url.startsWith('/seller')) token = localStorage.getItem('auth_seller');
-            else if (url.startsWith('/admin')) token = localStorage.getItem('auth_admin');
-            else if (url.startsWith('/delivery')) token = localStorage.getItem('auth_delivery');
-            else if (url.startsWith('/customer') || url.startsWith('/cart') || url.startsWith('/wishlist') || url.startsWith('/categories') || url.startsWith('/products')) {
-                token = getCustomerToken();
-            }
-        }
-
-        // 3. Final default: if we are on a general page and STILL no token, try customer token
-        if (!token && !pagePath.startsWith('/admin') && !pagePath.startsWith('/seller') && !pagePath.startsWith('/delivery')) {
-            token = getCustomerToken();
-        }
-
-        // 3. Last fallback: Check common 'token' key if implemented
-        if (!token) {
-            token = localStorage.getItem('token');
-        }
+        const token = getAccessTokenForModule(resolvedModule);
 
         // If sending FormData, let the browser set proper multipart boundary.
         if (config.data instanceof FormData) {
@@ -80,55 +116,51 @@ axiosInstance.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
-        if (error.response?.status === 401 && !originalRequest._retry) {
-            originalRequest._retry = true;
-
-            // Only reload when we had a token that's now invalid (expired/logged out elsewhere).
-            // If no token exists, skip reload to avoid infinite loop on public pages.
-            const hasToken = ['auth_seller', 'auth_admin', 'auth_delivery', 'auth_customer', 'user_accessToken', 'accessToken', 'token'].some(
-                (key) => localStorage.getItem(key)
-            );
-            if (!hasToken) {
-                return Promise.reject(error);
-            }
-            const path = window.location.pathname;
+        if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+            const path = getEffectiveClientPath();
             const requestUrl = String(originalRequest?.url || '');
-            const currentModule = (path.startsWith('/seller') || requestUrl.startsWith('/seller') || (localStorage.getItem('auth_seller') && !path.startsWith('/admin') && !path.startsWith('/delivery')))
-                ? 'seller'
-                : (path.startsWith('/admin') || requestUrl.startsWith('/admin'))
-                    ? 'admin'
-                    : (path.startsWith('/delivery') || requestUrl.startsWith('/delivery'))
-                        ? 'delivery'
-                        : 'customer';
-            const requestModule = requestUrl.startsWith('/seller')
-                ? 'seller'
-                : requestUrl.startsWith('/admin')
-                    ? 'admin'
-                    : requestUrl.startsWith('/delivery')
-                        ? 'delivery'
-                        : requestUrl.startsWith('/user') || requestUrl.startsWith('/customer') || requestUrl.startsWith('/auth')
-                            ? 'customer'
-                            : null;
+            const currentModule =
+                detectModuleFromPath(path) ||
+                detectModuleFromRequestUrl(requestUrl) ||
+                (localStorage.getItem('auth_seller') ? 'seller' : 'user');
+            const requestModule = detectModuleFromRequestUrl(requestUrl);
 
             // Prevent cross-module 401s from logging out the active session
             // (e.g. seller page accidentally calling an admin endpoint).
-            if (requestModule && requestModule !== currentModule) {
-                return Promise.reject(error);
+            if (requestModule && requestModule !== currentModule && !originalRequest.contextModule) {
+                return Promise.reject(sanitizeApiError(error));
             }
 
-            const moduleStorageKeys = {
-                seller: ['auth_seller', 'seller_accessToken', 'token'],
-                admin: ['auth_admin', 'admin_accessToken', 'token'],
-                delivery: ['auth_delivery', 'delivery_accessToken', 'token'],
-                customer: ['auth_customer', 'user_accessToken', 'accessToken', 'token'],
-            };
-            const keysToClear = moduleStorageKeys[currentModule] || ['token'];
-            keysToClear.forEach((key) => localStorage.removeItem(key));
+            const targetModule = normalizeAuthModule(
+                originalRequest.contextModule || requestModule || currentModule
+            );
 
-            if (currentModule === 'seller') window.location.href = '/seller/auth';
-            else if (currentModule === 'admin') window.location.href = '/admin/login';
-            else if (currentModule === 'delivery') window.location.href = '/delivery/auth';
-            else window.location.href = '/user/auth/login';
+            const hasAccess = Boolean(getAccessTokenForModule(targetModule));
+            const hasRefresh = Boolean(getRefreshTokenForModule(targetModule));
+            if (!hasAccess && !hasRefresh) {
+                return Promise.reject(sanitizeApiError(error));
+            }
+
+            originalRequest._retry = true;
+
+            if (hasRefresh) {
+                try {
+                    const newAccessToken = await refreshAccessTokenForModule(targetModule);
+                    originalRequest.headers = originalRequest.headers || {};
+                    originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+                    return axiosInstance(originalRequest);
+                } catch (refreshErr) {
+                    if (refreshErr?.isAuthInvalid && shouldRedirectToLogin(targetModule, path)) {
+                        window.location.href = getLoginPathForModule(targetModule);
+                    }
+                    return Promise.reject(sanitizeApiError(error));
+                }
+            }
+
+            clearModuleAuthStorage(targetModule);
+            if (shouldRedirectToLogin(targetModule, path)) {
+                window.location.href = getLoginPathForModule(targetModule);
+            }
         }
         return Promise.reject(sanitizeApiError(error));
     }

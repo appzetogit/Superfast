@@ -1,14 +1,173 @@
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
-import { NotoSansDevanagariBase64 } from "../../../../../utils/fonts/NotoSansDevanagari"
+import { getOrderTimerLabels } from "./OrderElapsedTimer"
+import { registerDevanagariFont, getMixedScriptAutoTableHooks } from "../pdfMixedScript"
+
+const resolveOrderAmount = (order) => {
+  const raw = order?.totalAmount ?? order?.total ?? order?.pricing?.total ?? 0
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0
+  const cleaned = String(raw || "").replace(/[^0-9.-]/g, "")
+  const parsed = Number(cleaned)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+const resolvePaymentType = (order) => {
+  const paymentMethod = String(order?.payment?.method || order?.paymentMethod || "").toLowerCase()
+  if (paymentMethod === "wallet") return "Wallet"
+  if (order?.paymentType) return order.paymentType
+  if (paymentMethod === "cash" || paymentMethod === "cod") return "Cash on Delivery"
+  if (paymentMethod) return "Online"
+  return "N/A"
+}
+
+const formatFoodItems = (order, separator = "\n") => {
+  const items = Array.isArray(order?.items) ? order.items : []
+  if (items.length === 0) return "No items"
+  return items
+    .map((item) => {
+      const qty = item?.quantity || 1
+      const name = item?.name || item?.itemName || item?.foodName || item?.title || "Unknown Item"
+      const price = item?.price !== undefined && item?.price !== null && item?.price !== ""
+        ? ` (Rs. ${Number(item.price).toFixed(2)})`
+        : ""
+      return `${qty}x ${name}${price}`
+    })
+    .join(separator)
+}
+
+const formatCancellationNote = (order) => {
+  if (!order?.cancellationReason) return ""
+  const prefix =
+    order.cancelledBy === "user"
+      ? "Cancelled by User - "
+      : order.cancelledBy === "restaurant"
+        ? "Cancelled by Restaurant - "
+        : "Reason: "
+  return `${prefix}${order.cancellationReason}`
+}
+
+const formatDateTimeStr = (order) => {
+  const dateStr = order?.date || ""
+  const timeStr = order?.time || ""
+  if (dateStr && timeStr) return `${dateStr}, ${timeStr}`
+  return dateStr || timeStr || "N/A"
+}
+
+const buildSpreadsheetStandardData = (orders, separator = "\n") => {
+  const nowMs = Date.now()
+  const headers = [
+    "SI",
+    "Order ID",
+    "Order Date",
+    "Order Time",
+    "Total Time",
+    "Delivery Time",
+    "Order Type",
+    "Order OTP",
+    "Customer Name",
+    "Customer Phone",
+    "Restaurant",
+    "Food Items",
+    "Total Amount",
+    "Payment Type",
+    "Payment Status",
+    "Collection Status",
+    "Order Status",
+    "Delivery Type",
+    "Cancellation Reason"
+  ]
+  const rows = orders.map((order, index) => {
+    const { totalText, deliveryText } = getOrderTimerLabels(order, nowMs)
+    const amount = resolveOrderAmount(order)
+    return [
+      index + 1,
+      order.orderId || order.id || "N/A",
+      order.date || "N/A",
+      order.time || "N/A",
+      totalText || "--",
+      deliveryText || "--",
+      order.orderType || "Food",
+      order.orderOtp || "--",
+      order.customerName || "N/A",
+      order.customerPhone || "N/A",
+      order.restaurant || "N/A",
+      formatFoodItems(order, separator),
+      `Rs. ${amount.toFixed(2)}`,
+      resolvePaymentType(order),
+      order.paymentStatus || "Pending",
+      order.paymentCollectionStatus || "",
+      order.orderStatus || "N/A",
+      order.deliveryType || "Home Delivery",
+      formatCancellationNote(order)
+    ]
+  })
+  return { headers, rows }
+}
+
+const buildPdfStandardData = (orders) => {
+  const nowMs = Date.now()
+  const headers = [[
+    "SI",
+    "Order ID",
+    "Order Date",
+    "Order Type",
+    "Order OTP",
+    "Customer Info",
+    "Restaurant",
+    "Food Items",
+    "Total Amount",
+    "Payment Type",
+    "Payment Status",
+    "Order Status"
+  ]]
+  const tableData = orders.map((order, index) => {
+    const { totalText, deliveryText } = getOrderTimerLabels(order, nowMs)
+    const timingParts = [
+      totalText ? `Total: ${totalText}` : "",
+      deliveryText ? `Del: ${deliveryText}` : ""
+    ].filter(Boolean)
+    const dateCell = [formatDateTimeStr(order), timingParts.join(" | ")].filter(Boolean).join("\n")
+
+    const customerCell = [order.customerName || "N/A", order.customerPhone || ""].filter(Boolean).join("\n")
+    const paymentStatusCell = [order.paymentStatus || "Pending", order.paymentCollectionStatus || ""]
+      .filter(Boolean)
+      .join("\n")
+    const statusLine = [order.orderStatus || "N/A", order.deliveryType ? `(${order.deliveryType})` : ""]
+      .filter(Boolean)
+      .join(" ")
+    const cancelNote = formatCancellationNote(order)
+    const orderStatusCell = [statusLine, cancelNote].filter(Boolean).join("\n")
+    const amount = resolveOrderAmount(order)
+
+    return [
+      index + 1,
+      order.orderId || order.id || "N/A",
+      dateCell,
+      order.orderType || "Food",
+      order.orderOtp || "--",
+      customerCell,
+      order.restaurant || "N/A",
+      formatFoodItems(order, "\n"),
+      `Rs. ${amount.toFixed(2)}`,
+      resolvePaymentType(order),
+      paymentStatusCell,
+      orderStatusCell
+    ]
+  })
+  return { headers, tableData }
+}
 
 // Export utility functions for orders
 export const exportToCSV = (orders, filename = "orders") => {
+  if (!orders || orders.length === 0) {
+    alert("No data to export")
+    return
+  }
+
   // Detect order structure
   const firstOrder = orders[0]
   const isSubscription = firstOrder?.subscriptionId
-  const isDispatch = firstOrder?.id && !firstOrder?.orderId
   
   let headers, rows
   
@@ -27,24 +186,12 @@ export const exportToCSV = (orders, filename = "orders") => {
       order.delivered
     ])
   } else {
-    headers = ["SI", "Order ID", "Order Date", "Customer Name", "Customer Phone", "Restaurant", "Total Amount", "Payment Status", "Order Status", "Delivery Type"]
-    rows = orders.map((order, index) => [
-      index + 1,
-      order.orderId || order.id,
-      `${order.date}${order.time ? `, ${order.time}` : ""}`,
-      order.customerName,
-      order.customerPhone,
-      order.restaurant,
-      order.total || `Rs. ${(order.totalAmount || 0).toFixed(2)}`,
-      order.paymentStatus || "",
-      order.orderStatus || "",
-      order.deliveryType || ""
-    ])
+    ({ headers, rows } = buildSpreadsheetStandardData(orders, "; "))
   }
   
   const csvContent = [
     headers.join(","),
-    ...rows.map(row => row.map(cell => `"${cell}"`).join(","))
+    ...rows.map(row => row.map(cell => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
   ].join("\n")
   
   const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" })
@@ -109,22 +256,10 @@ export const exportToExcel = (orders, filename = "orders") => {
       ]
     })
   } else {
-    headers = ["SI", "Order ID", "Order Date", "Customer Name", "Customer Phone", "Restaurant", "Total Amount", "Payment Status", "Order Status", "Delivery Type"]
-    rows = orders.map((order, index) => [
-      index + 1,
-      order.orderId || order.id,
-      `${order.date || ''}${order.time ? `, ${order.time}` : ""}`,
-      order.customerName || 'N/A',
-      order.customerPhone || 'N/A',
-      order.restaurant || 'N/A',
-      order.total || `Rs. ${(order.totalAmount || 0).toFixed(2)}`,
-      order.paymentStatus || 'N/A',
-      order.orderStatus || 'N/A',
-      order.deliveryType || 'N/A'
-    ])
+    ({ headers, rows } = buildSpreadsheetStandardData(orders, "\n"))
   }
   
-  // Helper function to escape HTML and format cell values
+  // Helper function to escape HTML and preserve line breaks for multi-item cells
   const escapeHtml = (value) => {
     if (value === null || value === undefined) return ''
     return String(value)
@@ -133,6 +268,7 @@ export const exportToExcel = (orders, filename = "orders") => {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;')
+      .replace(/\n/g, '<br/>')
   }
   
   // Create HTML table for better Excel compatibility with UTF-8 encoding
@@ -150,6 +286,7 @@ export const exportToExcel = (orders, filename = "orders") => {
             border: 1px solid #ddd; 
             padding: 8px; 
             text-align: left; 
+            vertical-align: top;
           }
           th { 
             background-color: #3b82f6; 
@@ -158,7 +295,7 @@ export const exportToExcel = (orders, filename = "orders") => {
             text-align: center;
           }
           td { 
-            white-space: nowrap; 
+            white-space: normal; 
           }
           tr:nth-child(even) {
             background-color: #f9fafb;
@@ -218,19 +355,18 @@ export const exportToPDF = async (orders, filename = "orders") => {
       format: 'a4'
     })
     
-    doc.addFileToVFS("NotoSansDevanagari.ttf", NotoSansDevanagariBase64);
-    doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "normal");
-    doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "bold");
-    doc.setFont("NotoSansDevanagari", "normal");
+    registerDevanagariFont(doc)
 
     // Add title
     doc.setFontSize(16)
+    doc.setFont("helvetica", "bold")
     doc.setTextColor(30, 30, 30)
     const title = filename.charAt(0).toUpperCase() + filename.slice(1).replace(/_/g, ' ')
     doc.text(title, 148, 15, { align: 'center' })
     
     // Add export info
     doc.setFontSize(10)
+    doc.setFont("helvetica", "normal")
     doc.setTextColor(100, 100, 100)
     const exportDate = new Date().toLocaleDateString('en-GB', {
       day: 'numeric',
@@ -242,6 +378,7 @@ export const exportToPDF = async (orders, filename = "orders") => {
     doc.text(`Exported on: ${exportDate} | Total Records: ${orders.length}`, 148, 22, { align: 'center' })
     
     let headers, tableData
+    let isStandardOrderList = false
     
     if (isSubscription) {
       headers = [["SI", "Subscription ID", "Order Type", "Duration", "Restaurant", "Customer Name", "Customer Phone", "Status", "Total Orders", "Delivered"]]
@@ -281,27 +418,28 @@ export const exportToPDF = async (orders, filename = "orders") => {
         ]
       })
     } else {
-      headers = [["SI", "Order ID", "Order Date", "Customer Name", "Customer Phone", "Restaurant", "Total Amount", "Payment Status", "Order Status", "Delivery Type"]]
-      tableData = orders.map((order, index) => {
-        const amount =
-          order.totalAmount ??
-          order.total ??
-          order.pricing?.total ??
-          0
-        return [
-          index + 1,
-          order.orderId || order.id || 'N/A',
-          `${order.date || ''}${order.time ? `, ${order.time}` : ""}` || 'N/A',
-          order.customerName || 'N/A',
-          order.customerPhone || 'N/A',
-          order.restaurant || 'N/A',
-          amount ? `Rs. ${Number(amount).toFixed(2)}` : 'N/A',
-          order.paymentStatus || 'N/A',
-          order.orderStatus || 'N/A',
-          order.deliveryType || 'N/A'
-        ]
-      })
+      isStandardOrderList = true
+      ;({ headers, tableData } = buildPdfStandardData(orders))
     }
+
+    const columnStyles = isStandardOrderList
+      ? {
+          0: { cellWidth: 9 },   // SI
+          1: { cellWidth: 21 },  // Order ID
+          2: { cellWidth: 29 },  // Order Date + Timers
+          3: { cellWidth: 13 },  // Order Type
+          4: { cellWidth: 12 },  // Order OTP
+          5: { cellWidth: 28 },  // Customer Info
+          6: { cellWidth: 29 },  // Restaurant
+          7: { cellWidth: 52 },  // Food Items
+          8: { cellWidth: 20, halign: 'right' }, // Total Amount
+          9: { cellWidth: 20 },  // Payment Type
+          10: { cellWidth: 20 }, // Payment Status
+          11: { cellWidth: 28 }, // Order Status
+        }
+      : {
+          0: { cellWidth: 12 }, // SI
+        }
 
     // Add table using autoTable
     autoTable(doc, {
@@ -309,28 +447,32 @@ export const exportToPDF = async (orders, filename = "orders") => {
       body: tableData,
       startY: 28,
       styles: {
-        fontSize: 7,
-        cellPadding: 2,
-        font: "NotoSansDevanagari"
+        fontSize: isStandardOrderList ? 6.5 : 7,
+        cellPadding: isStandardOrderList ? 1.5 : 2,
+        font: "helvetica",
+        overflow: "linebreak",
+        valign: "top"
       },
       headStyles: {
         fillColor: [59, 130, 246],
         textColor: 255,
         fontStyle: 'bold',
-        fontSize: 8,
-        font: "NotoSansDevanagari"
+        fontSize: isStandardOrderList ? 7 : 8,
+        font: "helvetica"
       },
       bodyStyles: {
-        fontSize: 7,
-        textColor: [30, 30, 30]
+        fontSize: isStandardOrderList ? 6.5 : 7,
+        textColor: [30, 30, 30],
+        font: "helvetica"
       },
       alternateRowStyles: {
         fillColor: [248, 250, 252]
       },
-      columnStyles: {
-        0: { cellWidth: 12 }, // SI
-      },
-      margin: { top: 28, left: 10, right: 10 },
+      columnStyles,
+      margin: isStandardOrderList
+        ? { top: 28, left: 8, right: 8 }
+        : { top: 28, left: 10, right: 10 },
+      ...getMixedScriptAutoTableHooks(isStandardOrderList ? 6.5 : 7),
     })
 
     // Save the PDF instantly

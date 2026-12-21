@@ -46,15 +46,17 @@ export const PocketV2 = () => {
   const [showDepositPopup, setShowDepositPopup] = useState(false);
   const [depositAmount, setDepositAmount] = useState("");
   const [depositing, setDepositing] = useState(false);
+  const [pendingAdminPayouts, setPendingAdminPayouts] = useState([]);
+  const [respondingPayoutId, setRespondingPayoutId] = useState(null);
 
-  useEffect(() => {
-    const fetchData = async () => {
+  const loadPocketData = React.useCallback(async () => {
+    const executeFetch = async () => {
       try {
         setLoading(true);
-        const [profileRes, earningsRes, walletRes] = await Promise.all([
+        const [profileRes, earningsRes, walletRes, withdrawalsRes] = await Promise.all([
           deliveryAPI.getProfile(),
           deliveryAPI.getEarnings({ period: 'week' }),
-          deliveryAPI.getWallet()
+          deliveryAPI.getWallet(), deliveryAPI.getWalletTransactions({ type: 'withdrawal', limit: 25 }).catch(() => null)
         ]);
 
         const profile = profileRes?.data?.data?.profile || profileRes?.data?.profile || profileRes?.data?.data || profileRes?.data || {};
@@ -73,6 +75,12 @@ export const PocketV2 = () => {
         }
 
         const activeAddonsRes = await deliveryAPI.getActiveEarningAddons().catch(() => null);
+        const wdTx = withdrawalsRes?.data?.data?.wallet?.transactions || withdrawalsRes?.data?.data?.transactions || [];
+        setPendingAdminPayouts(
+          (Array.isArray(wdTx) ? wdTx : []).filter(
+            (w) => String(w?.initiatedBy || '').toLowerCase() === 'admin' && String(w?.rawStatus || '').toLowerCase() === 'awaiting_delivery'
+          )
+        );
         const activeOfferPayload =
           activeAddonsRes?.data?.data?.activeOffer ||
           activeAddonsRes?.data?.activeOffer ||
@@ -114,8 +122,37 @@ export const PocketV2 = () => {
         setLoading(false);
       }
     };
-    fetchData();
+    await executeFetch();
   }, []);
+
+  useEffect(() => {
+    loadPocketData();
+    const onRefresh = () => loadPocketData();
+    window.addEventListener('deliveryPayoutRequestsRefresh', onRefresh);
+    return () => window.removeEventListener('deliveryPayoutRequestsRefresh', onRefresh);
+  }, [loadPocketData]);
+
+  const handleRespondToPayout = async (withdrawalId, action) => {
+    if (!withdrawalId || respondingPayoutId) return;
+    try {
+      setRespondingPayoutId(withdrawalId);
+      const res = await deliveryAPI.respondToPayoutRequest(withdrawalId, action);
+      if (res?.data?.success) {
+        toast.success(
+          action === 'accept'
+            ? 'Payout request accepted! Admin can now complete your payment.'
+            : 'Payout request declined.'
+        );
+        await loadPocketData();
+      } else {
+        toast.error(res?.data?.message || 'Failed to update payout request');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to respond to payout request');
+    } finally {
+      setRespondingPayoutId(null);
+    }
+  };
 
   const handleDeposit = async () => {
     const amt = parseFloat(depositAmount);
@@ -254,6 +291,45 @@ export const PocketV2 = () => {
        <div className="px-4 py-6 bg-gray-100">
           
           {/* 2. WEEKLY EARNINGS CARD */}
+          {pendingAdminPayouts.length > 0 && (
+            <div className="mb-5 space-y-2.5">
+              {pendingAdminPayouts.map((req) => {
+                const reqId = req.id || req._id;
+                const isBusy = respondingPayoutId === reqId;
+                return (
+                  <div key={reqId} className="bg-amber-50 border border-amber-300 rounded-xl p-4 shadow-sm">
+                    <p className="text-xs font-bold uppercase tracking-wide text-amber-800">
+                      Admin Payout Request Pending Acceptance
+                    </p>
+                    <p className="text-lg font-black text-amber-950 mt-0.5">
+                      ₹{Number(req.amount || 0).toFixed(2)}
+                    </p>
+                    {req.adminNote && (
+                      <p className="text-xs text-amber-800 mt-1">Note: {req.adminNote}</p>
+                    )}
+                    <div className="flex items-center gap-2 mt-3">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRespondToPayout(reqId, 'accept')}
+                        className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {isBusy ? 'Processing...' : 'Accept Payout'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRespondToPayout(reqId, 'reject')}
+                        className="py-2 px-3 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div 
             onClick={() => navigate('/food/delivery/pocket/details')}
             className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 text-center mb-5 transition-all active:scale-[0.98]"

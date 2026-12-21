@@ -8,29 +8,15 @@
 
 import axios from "axios";
 import { sanitizeApiError } from "./friendlyError";
+import {
+  resolveApiBaseURL,
+  getAccessTokenForModule,
+  getRefreshTokenForModule,
+  clearModuleAuthStorage,
+  refreshAccessTokenForModule,
+} from "./tokenRefresh";
 
-const resolveBaseURL = () => {
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname;
-    const isLocalHost = host === "localhost" || host === "127.0.0.1";
-    const envVal = typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL
-      ? String(import.meta.env.VITE_API_BASE_URL).replace(/\/$/, "")
-      : "";
-
-    if (!isLocalHost && (!envVal || envVal.includes("localhost") || envVal.includes("127.0.0.1"))) {
-      return "/api/v1";
-    }
-
-    if (envVal) return envVal;
-    return isLocalHost ? "http://localhost:5000/api/v1" : "/api/v1";
-  }
-
-  return typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL
-    ? String(import.meta.env.VITE_API_BASE_URL).replace(/\/$/, "")
-    : "/api/v1";
-};
-
-const baseURL = resolveBaseURL();
+const baseURL = resolveApiBaseURL();
 
 const apiClient = axios.create({
   baseURL: baseURL || undefined,
@@ -72,6 +58,11 @@ function getModuleFromUrl(url = "") {
     normalized.includes("/auth/delivery")
   ) return "delivery";
 
+  // 5. Seller detection
+  if (normalized.includes("/seller/")) {
+    return "seller";
+  }
+
   return "user";
 }
 
@@ -81,93 +72,7 @@ function getModuleFromConfig(config) {
 }
 
 function getAccessToken(config) {
-  const module = getModuleFromConfig(config);
-  const key = `${module}_accessToken`;
-  try {
-    // 1. Try module-specific token first
-    const moduleToken = localStorage.getItem(key);
-    if (moduleToken) return moduleToken;
-
-    // 2. Fallback for admin module (checks adminToken, auth_admin, or generic accessToken)
-    if (module === "admin") {
-      const adminToken = localStorage.getItem("adminToken") || localStorage.getItem("auth_admin") || localStorage.getItem("accessToken");
-      if (adminToken) return adminToken;
-    }
-
-    // 3. Fallback to auth_customer for user module (Quick Commerce token compatibility)
-    if (module === "user") {
-      const customerToken = localStorage.getItem("auth_customer");
-      if (customerToken) return customerToken;
-    }
-
-    // 4. Fallback to generic token for non-admin modules
-    if (module !== "admin") {
-      return localStorage.getItem("accessToken") || null;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getRefreshToken(module) {
-  try {
-    // 1. Try module-specific refresh token
-    const moduleRefreshToken = localStorage.getItem(`${module}_refreshToken`);
-    if (moduleRefreshToken) return moduleRefreshToken;
-
-    // 2. Fallback to generic refresh token only for non-admin modules
-    if (module !== "admin") {
-      return localStorage.getItem("refreshToken") || null;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function clearModuleAuth(module) {
-  try {
-    localStorage.removeItem(`${module}_accessToken`);
-    localStorage.removeItem(`${module}_refreshToken`);
-    localStorage.removeItem(`${module}_authenticated`);
-    localStorage.removeItem(`${module}_user`);
-    if (module === "admin") {
-      localStorage.removeItem("auth_admin");
-      localStorage.removeItem("adminToken");
-      localStorage.removeItem("adminInfo");
-    } else if (module === "user") {
-      localStorage.removeItem("auth_customer");
-      localStorage.removeItem("accessToken");
-      localStorage.removeItem("token");
-    } else if (module === "restaurant") {
-      localStorage.removeItem("accessToken");
-      localStorage.removeItem("token");
-    }
-  } catch (_) { }
-}
-
-let isRefreshing = false;
-let refreshSubscribers = [];
-
-function subscribeToRefresh(cb) {
-  refreshSubscribers.push(cb);
-}
-
-function onRefreshed(newToken, module) {
-  refreshSubscribers.forEach((cb) => cb(newToken, module));
-  refreshSubscribers = [];
-}
-
-function onRefreshFailed(module) {
-  clearModuleAuth(module);
-  // Fail any queued requests that were waiting for this refresh
-  refreshSubscribers.forEach((cb) => cb(null, module));
-  refreshSubscribers = [];
-
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("authRefreshFailed", { detail: { module } }));
-  }
+  return getAccessTokenForModule(getModuleFromConfig(config));
 }
 
 apiClient.interceptors.request.use(
@@ -276,70 +181,22 @@ apiClient.interceptors.response.use(
       return Promise.reject(err);
     }
     const module = original.contextModule || getModuleFromUrl(original.url);
-    const refreshToken = getRefreshToken(module);
+    const refreshToken = getRefreshTokenForModule(module);
     if (!refreshToken) {
-      clearModuleAuth(module);
+      if (getAccessTokenForModule(module)) {
+        clearModuleAuthStorage(module);
+      }
       return Promise.reject(err);
-    }
-
-    if (isRefreshing) {
-      return new Promise((resolve, reject) => {
-        subscribeToRefresh((newToken) => {
-          if (newToken) {
-            original.headers.Authorization = `Bearer ${newToken}`;
-            resolve(apiClient(original));
-          } else {
-            reject(err);
-          }
-        });
-      });
     }
 
     original._retry = true;
-    isRefreshing = true;
-
     try {
-      // Use relative URL so this works both with an explicit baseURL and with a dev proxy.
-      // Use plain axios to avoid interceptor recursion.
-      const refreshUrl = baseURL ? `${baseURL}/food/auth/refresh-token` : "/api/v1/food/auth/refresh-token";
-      const { data } = await axios.post(refreshUrl, { refreshToken }, { timeout: 10000 });
-      const newAccessToken = data?.data?.accessToken || data?.accessToken;
-      const newRefreshToken = data?.data?.refreshToken || data?.refreshToken;
-      if (newAccessToken) {
-        try {
-          localStorage.setItem(`${module}_accessToken`, newAccessToken);
-          // Sliding session: backend hands out a fresh refresh token as the old one nears expiry.
-          if (newRefreshToken && newRefreshToken !== refreshToken) {
-            localStorage.setItem(`${module}_refreshToken`, newRefreshToken);
-          }
-
-          // Also sync legacy and global keys for consistency across the app
-          if (module === "admin") {
-            localStorage.setItem("adminToken", newAccessToken);
-          }
-          localStorage.setItem("accessToken", newAccessToken);
-
-          // Dispatch a custom event specifically for the module that refreshed
-          window.dispatchEvent(new CustomEvent("authRefreshed", {
-            detail: { module, token: newAccessToken }
-          }));
-        } catch (_) { }
-        onRefreshed(newAccessToken, module);
-        original.headers.Authorization = `Bearer ${newAccessToken}`;
-        return apiClient(original);
-      }
-    } catch (refreshErr) {
-      const status = refreshErr?.response?.status;
-      if (status === 401 || status === 403) {
-        onRefreshFailed(module);
-      }
+      const newAccessToken = await refreshAccessTokenForModule(module);
+      original.headers.Authorization = `Bearer ${newAccessToken}`;
+      return apiClient(original);
+    } catch (_) {
       return Promise.reject(err);
-    } finally {
-      isRefreshing = false;
     }
-
-    onRefreshFailed(module);
-    return Promise.reject(err);
   }
 );
 

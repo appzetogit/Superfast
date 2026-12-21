@@ -1,7 +1,8 @@
-import { Suspense, lazy } from "react"
-import { Routes, Route, Navigate } from "react-router-dom"
+import { Suspense, lazy, useEffect } from "react"
+import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom"
 import ProtectedRoute from "@food/components/ProtectedRoute"
 import Loader from "@food/components/Loader"
+import { clearModuleAuth } from "@food/utils/auth"
 
 // Lazy Loading Components
 const AllOrdersPage = lazy(() => import("@food/pages/restaurant/AllOrdersPage"))
@@ -52,6 +53,23 @@ const ForgotPassword = lazy(() => import("@food/pages/restaurant/auth/ForgotPass
 const VerificationPending = lazy(() => import("@food/pages/restaurant/auth/VerificationPending"))
 
 export default function RestaurantRouter() {
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  useEffect(() => {
+    const handleAuthRefreshFailed = (e) => {
+      if (e?.detail?.module === "restaurant") {
+        clearModuleAuth("restaurant")
+        const path = String(location.pathname || "")
+        if (!path.includes("/login") && !path.includes("/otp")) {
+          navigate("/food/restaurant/login", { replace: true })
+        }
+      }
+    }
+    window.addEventListener("authRefreshFailed", handleAuthRefreshFailed)
+    return () => window.removeEventListener("authRefreshFailed", handleAuthRefreshFailed)
+  }, [navigate, location.pathname])
+
   return (
     <Suspense fallback={null}>
       <Routes>

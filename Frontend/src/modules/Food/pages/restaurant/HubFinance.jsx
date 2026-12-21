@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion"
 import { Bell, Menu, ChevronDown, Calendar, Download, ArrowRight, FileText, Wallet, X } from "lucide-react"
 import BottomNavOrders from "@food/components/restaurant/BottomNavOrders"
 import { restaurantAPI } from "@food/api"
+import { toast } from "sonner"
 import PayoutAccountModal from "@shared/components/PayoutAccountModal"
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
@@ -17,7 +18,7 @@ export default function HubFinance() {
     const tabParam = searchParams.get("tab")
     return tabParam === "invoices" ? "invoices" : "payouts"
   })
-  const [selectedDateRange, setSelectedDateRange] = useState("Last 30 days")
+  const [selectedDateRange, setSelectedDateRange] = useState("All time")
   const [showDownloadMenu, setShowDownloadMenu] = useState(false)
   const [showPayoutModal, setShowPayoutModal] = useState(false)
   const [showDateRangePicker, setShowDateRangePicker] = useState(false)
@@ -34,6 +35,7 @@ export default function HubFinance() {
   const [submittingWithdrawal, setSubmittingWithdrawal] = useState(false)
   const [withdrawalRequests, setWithdrawalRequests] = useState([])
   const [loadingWithdrawals, setLoadingWithdrawals] = useState(false)
+  const [respondingWithdrawalId, setRespondingWithdrawalId] = useState(null)
 
   // Fetch finance data on mount
   useEffect(() => {
@@ -187,6 +189,9 @@ export default function HubFinance() {
   const getWithdrawalStatusClass = (statusRaw) => {
     const status = String(statusRaw || '').trim().toLowerCase()
     if (status === 'approved') return 'bg-green-100 text-green-700'
+    if (status === 'accepted_by_restaurant') return 'bg-emerald-100 text-emerald-700'
+    if (status === 'awaiting_restaurant') return 'bg-amber-100 text-amber-800'
+    if (status === 'pending') return 'bg-blue-100 text-blue-700'
     if (status === 'rejected') return 'bg-red-100 text-red-700'
     return 'bg-amber-100 text-amber-700'
   }
@@ -194,7 +199,60 @@ export default function HubFinance() {
   const formatWithdrawalStatus = (statusRaw) => {
     const status = String(statusRaw || '').trim().toLowerCase()
     if (!status) return 'Pending'
+    if (status === 'awaiting_restaurant') return 'Awaiting Your Acceptance'
+    if (status === 'accepted_by_restaurant') return 'Accepted - Ready to Pay'
+    if (status === 'approved') return 'Paid / Approved'
+    if (status === 'rejected') return 'Rejected'
     return status.charAt(0).toUpperCase() + status.slice(1)
+  }
+
+  const refreshFinanceAndWithdrawals = async () => {
+    try {
+      const [finRes, wdRes] = await Promise.allSettled([
+        restaurantAPI.getFinance(),
+        restaurantAPI.getWithdrawalHistory(),
+      ])
+      if (finRes.status === 'fulfilled' && finRes.value?.data?.success && finRes.value?.data?.data) {
+        setFinanceData(finRes.value.data.data)
+      }
+      if (wdRes.status === 'fulfilled' && wdRes.value?.data?.success) {
+        const rawWdData = wdRes.value?.data?.data
+        const list = Array.isArray(rawWdData)
+          ? rawWdData
+          : rawWdData?.withdrawals || wdRes.value?.data?.withdrawals || []
+        setWithdrawalRequests(Array.isArray(list) ? list : [])
+      }
+    } catch (_) {}
+  }
+
+  useEffect(() => {
+    const onPayoutRefresh = () => {
+      refreshFinanceAndWithdrawals()
+    }
+    window.addEventListener('restaurantPayoutRequestsRefresh', onPayoutRefresh)
+    return () => window.removeEventListener('restaurantPayoutRequestsRefresh', onPayoutRefresh)
+  }, [])
+
+  const handleRespondToPayoutRequest = async (withdrawalId, action) => {
+    if (!withdrawalId || respondingWithdrawalId) return
+    try {
+      setRespondingWithdrawalId(withdrawalId)
+      const res = await restaurantAPI.respondToPayoutRequest(withdrawalId, action)
+      if (res?.data?.success) {
+        toast.success(
+          action === 'accept'
+            ? 'Payout request accepted! Admin can now complete the payment.'
+            : 'Payout request declined.'
+        )
+        await refreshFinanceAndWithdrawals()
+      } else {
+        toast.error(res?.data?.message || 'Failed to respond to payout request')
+      }
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Failed to respond to payout request')
+    } finally {
+      setRespondingWithdrawalId(null)
+    }
   }
 
   const formatDateTime = (dateValue) => {
@@ -217,6 +275,9 @@ export default function HubFinance() {
       if (!dateRangeStr || typeof dateRangeStr !== 'string') return null;
 
       // Handle relative ranges
+      if (dateRangeStr === "All time") {
+        return { startDate: "all", endDate: "all" };
+      }
       const today = new Date();
       if (dateRangeStr === "Last 7 days") {
         const start = new Date();
@@ -288,6 +349,15 @@ export default function HubFinance() {
 
     try {
       setLoadingPastCycles(true)
+      if (String(startDate).toLowerCase() === 'all') {
+        const response = await restaurantAPI.getFinance({ startDate: 'all', endDate: 'all' })
+        if (response.data?.success && response.data?.data?.pastCycles) {
+          setPastCyclesData(response.data.data.pastCycles)
+        } else {
+          setPastCyclesData(null)
+        }
+        return
+      }
       // Validate dates and format as ISO strings
       const startDateObj = startDate instanceof Date ? startDate : new Date(startDate)
       const endDateObj = endDate instanceof Date ? endDate : new Date(endDate)
@@ -785,9 +855,9 @@ export default function HubFinance() {
       <div className="flex-1 overflow-y-auto px-4 pt-6 pb-28">
         {activeTab === "payouts" && (
           <div className="space-y-6">
-            {/* Current cycle */}
+            {/* Available Payout Balance */}
             <div>
-              <h2 className="text-base font-bold text-gray-900 mb-3">Current cycle</h2>
+              <h2 className="text-base font-bold text-gray-900 mb-3">Available Payout Balance</h2>
               <div className="bg-white rounded-lg p-4">
                 {loading ? (
                   <div className="py-8 text-center text-gray-500">Loading...</div>
@@ -796,9 +866,13 @@ export default function HubFinance() {
                     <p className="text-4xl font-bold text-gray-900 mb-2">
                       ₹{(financeData?.currentCycle?.estimatedPayout || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </p>
-                    <p className="text-sm text-gray-600 mb-4">
-                      {financeData?.currentCycle?.totalOrders || 0} {financeData?.currentCycle?.totalOrders === 1 ? 'order' : 'orders'}
+                    <p className="text-sm text-gray-600 mb-2">
+                      {financeData?.currentCycle?.allTimeOrdersCount ?? (financeData?.currentCycle?.totalOrders || 0)} all-time unsettled orders • This cycle: {financeData?.currentCycle?.totalOrders || 0} orders (₹{(financeData?.currentCycle?.totalEarnings || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                     </p>
+                    <div className="flex flex-wrap gap-3 text-xs text-gray-600 mb-3 pt-2 border-t border-gray-100">
+                      <span>Earned (All-Time): <strong className="text-gray-900">₹{(financeData?.currentCycle?.totalEarned || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+                      <span>Paid: <strong className="text-emerald-700">₹{(financeData?.currentCycle?.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+                    </div>
                     <button
                       onClick={() => setShowWithdrawalModal(true)}
                       disabled={!(financeData?.currentCycle?.estimatedPayout > 0)}
@@ -827,17 +901,34 @@ export default function HubFinance() {
                 ) : (
                   <div className="space-y-3">
                     {withdrawalRequests.slice(0, 8).map((request, index) => {
+                      const rawStatus = String(request?.status || '').trim().toLowerCase()
                       const status = formatWithdrawalStatus(request?.status)
+                      const requestId = request?._id || request?.id
+                      const isAwaitingAcceptance = rawStatus === 'awaiting_restaurant'
+                      const isAdminInitiated = String(request?.initiatedBy || '').toLowerCase() === 'admin'
+                      const isResponding = respondingWithdrawalId === requestId
                       return (
                         <div
-                          key={request?._id || request?.id || index}
-                          className="border border-gray-200 rounded-lg p-3"
+                          key={requestId || index}
+                          className={`border rounded-lg p-3 ${
+                            isAwaitingAcceptance ? 'border-amber-300 bg-amber-50/60' : 'border-gray-200'
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <p className="text-sm font-semibold text-gray-900">
-                                ₹{Number(request?.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </p>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-semibold text-gray-900">
+                                  ₹{Number(request?.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </p>
+                                {isAdminInitiated && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                    Admin Payout Request
+                                  </span>
+                                )}
+                              </div>
+                              {request?.adminNote && (
+                                <p className="text-xs text-gray-600 mt-1">Note: {request.adminNote}</p>
+                              )}
                               <p className="text-xs text-gray-500 mt-1">
                                 Requested: {formatDateTime(request?.createdAt || request?.requestedAt)}
                               </p>
@@ -847,10 +938,30 @@ export default function HubFinance() {
                                 </p>
                               ) : null}
                             </div>
-                            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${getWithdrawalStatusClass(request?.status)}`}>
+                            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${getWithdrawalStatusClass(request?.status)}`}>
                               {status}
                             </span>
                           </div>
+                          {isAwaitingAcceptance && requestId && (
+                            <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-amber-200/80">
+                              <button
+                                type="button"
+                                disabled={isResponding}
+                                onClick={() => handleRespondToPayoutRequest(requestId, 'accept')}
+                                className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                              >
+                                {isResponding ? 'Processing...' : 'Accept Payout'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isResponding}
+                                onClick={() => handleRespondToPayoutRequest(requestId, 'reject')}
+                                className="py-2 px-3 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold disabled:opacity-50"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -964,6 +1075,12 @@ export default function HubFinance() {
                                 
                                 const ranges = getDateRanges()
                                 const dateOptions = [
+                                  {
+                                    label: "All time",
+                                    range: "All time",
+                                    startDate: "all",
+                                    endDate: "all"
+                                  },
                                   { 
                                     label: "Last 7 days", 
                                     range: formatDateRange(ranges.last7DaysStart, ranges.today),
@@ -1141,7 +1258,7 @@ export default function HubFinance() {
         {activeTab === "invoices" && (
           <div className="space-y-4">
             <div className="bg-white rounded-lg p-4 border border-gray-200">
-              <h3 className="text-sm font-semibold text-gray-900 mb-3">Invoices & Taxes Summary</h3>
+              <h3 className="text-sm font-semibold text-gray-900 mb-3">Invoices & Taxes Summary ({selectedDateRange})</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-md bg-gray-50 p-3">
                   <p className="text-xs text-gray-600">Orders</p>
@@ -1180,10 +1297,12 @@ export default function HubFinance() {
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="text-sm font-semibold text-gray-900">
-                            ₹{(order.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <p className="text-sm font-semibold text-emerald-700">
+                            Payout: ₹{(order.payout || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </p>
-                          <p className="text-xs text-gray-500">Total</p>
+                          <p className="text-xs text-gray-500">
+                            Customer Total: ₹{(order.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </p>
                         </div>
                       </div>
                     </div>

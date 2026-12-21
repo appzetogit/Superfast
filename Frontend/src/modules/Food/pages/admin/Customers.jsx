@@ -225,7 +225,7 @@ export default function Customers() {
           toast.success("Excel export started")
           break
         case "pdf":
-          exportCustomersToPDF(exportList, filename)
+          await exportCustomersToPDF(exportList, filename)
           toast.success("PDF download started")
           break
         default:

@@ -540,8 +540,36 @@ export async function closeDeliveryNotificationsInTray({ orderIds = [], keepIds 
   }
 }
 
+const SILENT_PUSH_TYPES = new Set([
+  "test",
+  "admin_payout_request",
+  "payout_paid",
+  "payout_cancelled",
+  "withdrawal_approved",
+  "withdrawal_rejected",
+]);
+
+function isSilentPushPayload(payload = {}, title = "") {
+  const type = String(payload?.data?.type || payload?.type || "").trim().toLowerCase();
+  return (
+    type === "test" ||
+    String(payload?.data?.isTest) === "true" ||
+    String(payload?.data?.silent) === "true" ||
+    SILENT_PUSH_TYPES.has(type) ||
+    String(title || "").toLowerCase().includes("test")
+  );
+}
+
 async function playPushSound(payload = {}) {
   try {
+    if (isSilentPushPayload(payload, payload?.notification?.title || payload?.data?.title)) {
+      pushDebugLog(PUSH_DEBUG_PREFIX, "Skipping push sound for silent/payout notification", {
+        type: payload?.data?.type,
+        notificationKey: getNotificationKey(payload),
+      });
+      return;
+    }
+
     pushDebugLog(PUSH_DEBUG_PREFIX, "playPushSound called", {
       notificationKey: getNotificationKey(payload),
       pushSoundUnlocked,
@@ -976,8 +1004,24 @@ function showForegroundNotification(payload = {}) {
     payload?.data?.type === "test" ||
     String(payload?.data?.isTest) === "true" ||
     title.toLowerCase().includes("test");
+  const isSilentNotification = isSilentPushPayload(payload, title);
 
-  if (!isTestNotification) {
+  if (
+    moduleName === "restaurant" &&
+    ["admin_payout_request", "payout_paid", "payout_cancelled"].includes(notificationType) &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new CustomEvent("restaurantPayoutRequestsRefresh"));
+  }
+  if (
+    moduleName === "delivery" &&
+    ["admin_payout_request", "payout_paid", "payout_cancelled"].includes(notificationType) &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new CustomEvent("deliveryPayoutRequestsRefresh"));
+  }
+
+  if (!isTestNotification && !isSilentNotification) {
     // 2. Delivery app: ONLY process notifications/sounds/toasts when order is explicitly ready_for_pickup, return pickup, or cancelled for this driver!
     if (moduleName === "delivery") {
       const isActionableForDelivery =
@@ -1015,7 +1059,7 @@ function showForegroundNotification(payload = {}) {
     typeof window !== "undefined" &&
     Boolean(window.__deliveryNotificationsHookActive);
 
-  if (!isTestNotification && !deliveryHookOwnsSound) {
+  if (!isTestNotification && !isSilentNotification && !deliveryHookOwnsSound) {
     playPushSound(payload);
   }
 
@@ -1048,8 +1092,9 @@ function showForegroundNotification(payload = {}) {
                 image: image || undefined,
                 tag: notificationKey || undefined,
                 data: payload?.data || {},
-                requireInteraction: true,
-                vibrate: [200, 100, 200, 100, 300]
+                silent: isSilentNotification,
+                requireInteraction: !isSilentNotification,
+                vibrate: isSilentNotification ? undefined : [200, 100, 200, 100, 300]
               });
             }
           })
@@ -1063,6 +1108,7 @@ function showForegroundNotification(payload = {}) {
             icon: iconUrl,
             image: image || undefined,
             tag: notificationKey || undefined,
+            silent: isSilentNotification,
           });
         } catch (_) {
           // Chrome Android throws on new Notification(); silently catch

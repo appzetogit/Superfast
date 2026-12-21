@@ -178,13 +178,25 @@ const getSoundForRole = (role, customSound) => {
     return 'zomato_sms.mp3';
 };
 
+const SILENT_NOTIFICATION_TYPES = new Set([
+    'test',
+    'admin_payout_request',
+    'payout_paid',
+    'payout_cancelled',
+    'withdrawal_approved',
+    'withdrawal_rejected',
+]);
+
 const buildMessagePayload = (payload = {}, token) => {
     const role = String(payload.role || payload.data?.role || '').toUpperCase();
-    const soundFile = getSoundForRole(role, payload.sound);
-
     const title = sanitizeString(payload.title || payload.notification?.title || 'New notification');
     const body = sanitizeString(payload.body || payload.notification?.body || '');
     const notification = { title, body };
+
+    const typeNormalized = String(payload.data?.type || payload.type || '').trim().toLowerCase();
+    const isTest = typeNormalized === 'test' || String(payload.data?.isTest) === 'true';
+    const isSilent = isTest || Boolean(payload.silent) || String(payload.data?.silent) === 'true' || SILENT_NOTIFICATION_TYPES.has(typeNormalized);
+    const soundFile = isSilent ? '' : getSoundForRole(role, payload.sound);
 
     const clickAction = sanitizeString(
         payload.data?.click_action || payload.data?.link || payload.link || '/'
@@ -197,9 +209,10 @@ const buildMessagePayload = (payload = {}, token) => {
         orderId: payload.data?.orderId || payload.orderId || '',
         role: role.toLowerCase() || 'user',
         sound: soundFile,
+        ...(isSilent ? { silent: 'true' } : {}),
         click_action: clickAction,
         link: clickAction,
-        android_channel_id: 'high_importance_channel'
+        ...(isSilent ? {} : { android_channel_id: 'high_importance_channel' })
     });
 
     const image = sanitizeString(
@@ -222,8 +235,6 @@ const buildMessagePayload = (payload = {}, token) => {
     const defaultBrandIcon = 'https://i.ibb.co/3m2Yh7r/SUPERFAST-Brand-Image.png';
     const finalIcon = image || payload.icon || defaultBrandIcon;
 
-    const isTest = payload.data?.type === 'test' || payload.type === 'test' || String(payload.data?.isTest) === 'true' || title.toLowerCase().includes('test');
-
     message.android = {
         priority: 'HIGH',
         // Order offers expire in 2 min so a queued push never rings hours later when the phone reconnects.
@@ -231,10 +242,10 @@ const buildMessagePayload = (payload = {}, token) => {
         notification: {
             title,
             body,
-            channel_id: 'high_importance_channel',
+            ...(isSilent ? {} : { channel_id: 'high_importance_channel' }),
             // Repeat rings share a tag so each one replaces (and re-alerts) the previous notification.
             ...(data.ringTag ? { tag: String(data.ringTag) } : {}),
-            ...(isTest
+            ...(isSilent
                 ? { default_sound: false, default_vibrate_timings: false }
                 : {
                     sound: 'default',
@@ -251,16 +262,16 @@ const buildMessagePayload = (payload = {}, token) => {
 
     message.apns = {
         headers: {
-            'apns-priority': '10',
+            'apns-priority': isSilent ? '5' : '10',
             'apns-push-type': 'alert'
         },
         payload: {
             aps: {
                 alert: { title, body },
-                ...(isTest ? {} : { sound: soundFile || 'default' }),
+                ...(isSilent ? {} : { sound: soundFile || 'default' }),
                 // Lets order alerts ring through Focus / scheduled summary (needs the
                 // "Time Sensitive Notifications" capability in the iOS app; ignored otherwise).
-                ...(isTest ? {} : { 'interruption-level': 'time-sensitive', 'relevance-score': 1 }),
+                ...(isSilent ? {} : { 'interruption-level': 'time-sensitive', 'relevance-score': 1 }),
                 badge: 1,
                 'content-available': 1,
                 'mutable-content': 1
@@ -271,15 +282,15 @@ const buildMessagePayload = (payload = {}, token) => {
 
     message.webpush = {
         headers: {
-            Urgency: 'high'
+            Urgency: isSilent ? 'normal' : 'high'
         },
         notification: {
             title,
             body,
             icon: finalIcon,
             badge: defaultBrandIcon,
-            requireInteraction: true,
-            ...(isTest ? {} : { sound: soundFile || 'default' }),
+            requireInteraction: !isSilent,
+            ...(isSilent ? {} : { sound: soundFile || 'default' }),
             data: data
         },
         fcm_options: {

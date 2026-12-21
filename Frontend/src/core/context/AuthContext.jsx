@@ -3,6 +3,7 @@ import axiosInstance from '@core/api/axios';
 import { getWithDedupe } from '@core/api/dedupe';
 import { isTokenExpired } from '@core/utils/token';
 import { registerWebPushForCurrentModule } from '@food/utils/firebaseMessaging';
+import { getRefreshTokenForModule, normalizeAuthModule } from '@/services/api/tokenRefresh';
 
 const AuthContext = createContext(undefined);
 
@@ -10,14 +11,16 @@ const ROLE_STORAGE_KEYS = {
     customer: 'auth_customer',
     seller: 'auth_seller',
     admin: 'auth_admin',
-    delivery: 'auth_delivery'
+    delivery: 'auth_delivery',
+    restaurant: 'restaurant_accessToken'
 };
 
 const LEGACY_ROLE_STORAGE_KEYS = {
     customer: ['user_accessToken'],
     seller: ['seller_accessToken'],
     admin: ['admin_accessToken'],
-    delivery: ['delivery_accessToken']
+    delivery: ['delivery_accessToken'],
+    restaurant: ['restaurant_accessToken']
 };
 
 const extractProfilePayload = (response) => {
@@ -42,8 +45,9 @@ export const AuthProvider = ({ children }) => {
         const path = hash !== '/' && hash ? hash : pathname;
 
         if (path.startsWith('/seller')) return 'seller';
-        if (path.startsWith('/admin')) return 'admin';
-        if (path.startsWith('/delivery')) return 'delivery';
+        if (path.startsWith('/admin') || path.startsWith('/food/admin')) return 'admin';
+        if (path.startsWith('/delivery') || path.startsWith('/food/delivery')) return 'delivery';
+        if (path.startsWith('/food/restaurant') && !path.startsWith('/food/restaurants')) return 'restaurant';
         return 'customer';
     };
 
@@ -66,13 +70,68 @@ export const AuthProvider = ({ children }) => {
         seller: getSafeToken('seller'),
         admin: getSafeToken('admin'),
         delivery: getSafeToken('delivery'),
+        restaurant: getSafeToken('restaurant'),
     });
 
     const currentRole = getCurrentRoleFromUrl();
     const [user, setUser] = useState(null);
     const token = authData[currentRole];
+    const refreshToken = getRefreshTokenForModule(currentRole);
     const [isLoading, setIsLoading] = useState(Boolean(authData[currentRole]));
-    const isAuthenticated = !!token && !isTokenExpired(token);
+    const isAuthenticated = Boolean(
+        (token && !isTokenExpired(token)) || (refreshToken && !isTokenExpired(refreshToken))
+    );
+
+    // Keep React auth state synced when axios refreshes/invalidates tokens or module login pages update localStorage.
+    useEffect(() => {
+        const toAuthStateRole = (mod) => (normalizeAuthModule(mod) === 'user' ? 'customer' : normalizeAuthModule(mod));
+        const syncRoleFromStorage = (roleKey) => {
+            const latestToken = getSafeToken(roleKey);
+            setAuthData((prev) => (prev[roleKey] === latestToken ? prev : { ...prev, [roleKey]: latestToken }));
+            if (!latestToken && roleKey === currentRole) {
+                setUser(null);
+            }
+        };
+        const onAuthRefreshed = (e) => {
+            const roleKey = toAuthStateRole(e?.detail?.module);
+            const nextToken = e?.detail?.token;
+            if (roleKey && nextToken) {
+                setAuthData((prev) => ({ ...prev, [roleKey]: nextToken }));
+            }
+        };
+        const onAuthRefreshFailed = (e) => {
+            const roleKey = toAuthStateRole(e?.detail?.module);
+            if (roleKey) {
+                setAuthData((prev) => ({ ...prev, [roleKey]: null }));
+                if (roleKey === currentRole) {
+                    setUser(null);
+                }
+            }
+        };
+        const onUserAuthChanged = () => syncRoleFromStorage('customer');
+        const onRestaurantAuthChanged = () => syncRoleFromStorage('restaurant');
+        const onDeliveryAuthChanged = () => syncRoleFromStorage('delivery');
+        const onSellerAuthChanged = () => syncRoleFromStorage('seller');
+        const onStorage = () => {
+            ['customer', 'seller', 'admin', 'delivery', 'restaurant'].forEach(syncRoleFromStorage);
+        };
+        window.addEventListener('authRefreshed', onAuthRefreshed);
+        window.addEventListener('authRefreshFailed', onAuthRefreshFailed);
+        window.addEventListener('userAuthChanged', onUserAuthChanged);
+        window.addEventListener('restaurantAuthChanged', onRestaurantAuthChanged);
+        window.addEventListener('deliveryAuthChanged', onDeliveryAuthChanged);
+        window.addEventListener('sellerAuthChanged', onSellerAuthChanged);
+        window.addEventListener('storage', onStorage);
+        return () => {
+            window.removeEventListener('authRefreshed', onAuthRefreshed);
+            window.removeEventListener('authRefreshFailed', onAuthRefreshFailed);
+            window.removeEventListener('userAuthChanged', onUserAuthChanged);
+            window.removeEventListener('restaurantAuthChanged', onRestaurantAuthChanged);
+            window.removeEventListener('deliveryAuthChanged', onDeliveryAuthChanged);
+            window.removeEventListener('sellerAuthChanged', onSellerAuthChanged);
+            window.removeEventListener('storage', onStorage);
+        };
+    }, [currentRole]);
 
     // Fetch user profile on mount or token change
     useEffect(() => {
@@ -82,9 +141,6 @@ export const AuthProvider = ({ children }) => {
                 try {
                     // Use deduplicated fetch to avoid multiple simultaneous profile calls
                     const requestConfig = { ttl: 5000, contextModule: currentRole };
-                    if (token) {
-                        requestConfig.headers = { Authorization: `Bearer ${token}` };
-                    }
                     const response = await getWithDedupe(
                         getProfileEndpoint(currentRole),
                         {},
@@ -94,7 +150,7 @@ export const AuthProvider = ({ children }) => {
                     registerWebPushForCurrentModule(window.location.pathname).catch(() => {});
                 } catch (error) {
                     console.error('Failed to fetch profile:', error);
-                    // If 401, axios interceptor will handle it
+                    // If 401, axios interceptor will handle refresh / logout
                 } finally {
                     setIsLoading(false);
                 }
@@ -114,6 +170,23 @@ export const AuthProvider = ({ children }) => {
         if (storageKey && userData.token) {
             // Save ONLY the token string as requested by the user
             localStorage.setItem(storageKey, userData.token);
+            const moduleName = normalizeAuthModule(role);
+            localStorage.setItem(`${moduleName}_accessToken`, userData.token);
+            localStorage.setItem(`${moduleName}_authenticated`, 'true');
+            if (moduleName === 'user') {
+                localStorage.setItem('accessToken', userData.token);
+                localStorage.setItem('token', userData.token);
+                try {
+                    const serializedUser = JSON.stringify(userData);
+                    localStorage.setItem('user_user', serializedUser);
+                    localStorage.setItem('user', serializedUser);
+                } catch {
+                    // Ignore quota errors when caching user object
+                }
+            }
+            if (userData.refreshToken && typeof userData.refreshToken === 'string') {
+                localStorage.setItem(`${moduleName}_refreshToken`, userData.refreshToken);
+            }
 
             setAuthData(prev => ({ ...prev, [role]: userData.token }));
             setUser(userData); // Set full data initially
@@ -144,7 +217,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('adminInfo');
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
-        ['admin', 'seller', 'delivery', 'user'].forEach((module) => {
+        ['admin', 'seller', 'delivery', 'user', 'restaurant'].forEach((module) => {
             localStorage.removeItem(`${module}_accessToken`);
             localStorage.removeItem(`${module}_refreshToken`);
             localStorage.removeItem(`${module}_authenticated`);
@@ -157,6 +230,7 @@ export const AuthProvider = ({ children }) => {
             seller: null,
             admin: null,
             delivery: null,
+            restaurant: null,
         });
 
         // Clear the current user profile from memory

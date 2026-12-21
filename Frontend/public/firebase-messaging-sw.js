@@ -128,9 +128,16 @@ self.addEventListener("message", (event) => {
   }
 });
 
-// 1. Synchronously registered Background Message handler
-messaging.onBackgroundMessage(async (payload) => {
-  if (isHandledOrderPayload(payload)) return;
+const SILENT_PUSH_TYPES = new Set([
+  "test",
+  "admin_payout_request",
+  "payout_paid",
+  "payout_cancelled",
+  "withdrawal_approved",
+  "withdrawal_rejected",
+]);
+
+function buildSwNotification(payload) {
   const title = payload?.notification?.title || payload?.data?.title || "New Notification";
   const body = payload?.notification?.body || payload?.data?.body || "";
   const image =
@@ -138,29 +145,44 @@ messaging.onBackgroundMessage(async (payload) => {
     payload?.data?.image ||
     payload?.data?.imageUrl ||
     undefined;
-  const notificationKey = getNotificationKey(payload);
-  const clickAction = getTargetPathFromPayload(payload);
-  const isTest = payload?.data?.type === 'test' || String(payload?.data?.isTest) === 'true' || title.toLowerCase().includes('test');
-  const sound = isTest ? undefined : (payload?.data?.sound || (String(payload?.data?.role).toLowerCase() === 'admin' ? '/universfield-new-notification-036-485897.mp3' : '/zomato_sms.mp3'));
+  const type = String(payload?.data?.type || "").trim().toLowerCase();
+  const isSilent =
+    type === "test" ||
+    String(payload?.data?.isTest) === "true" ||
+    String(payload?.data?.silent) === "true" ||
+    SILENT_PUSH_TYPES.has(type) ||
+    title.toLowerCase().includes("test");
+  const sound = isSilent
+    ? undefined
+    : (payload?.data?.sound || (String(payload?.data?.role).toLowerCase() === "admin" ? "/universfield-new-notification-036-485897.mp3" : "/zomato_sms.mp3"));
   const iconUrl = image || "/favicon.png";
 
-  await self.registration.showNotification(title, {
-    body,
-    icon: iconUrl,
-    badge: iconUrl,
-    image: image || undefined,
-    tag: notificationKey,
-    renotify: true,
-    silent: isTest,
-    requireInteraction: true,
-    vibrate: isTest ? undefined : [300, 100, 300, 100, 300, 100, 500],
-    data: {
-      ...(payload?.data || {}),
-      click_action: clickAction,
-      sound: sound
+  return {
+    title,
+    options: {
+      body,
+      icon: iconUrl,
+      badge: iconUrl,
+      image: image || undefined,
+      tag: getNotificationKey(payload),
+      renotify: !isSilent,
+      silent: isSilent,
+      requireInteraction: !isSilent,
+      vibrate: isSilent ? undefined : [300, 100, 300, 100, 300, 100, 500],
+      data: {
+        ...(payload?.data || {}),
+        click_action: getTargetPathFromPayload(payload),
+        sound,
+      },
     },
-  });
+  };
+}
 
+// 1. Synchronously registered Background Message handler
+messaging.onBackgroundMessage(async (payload) => {
+  if (isHandledOrderPayload(payload)) return;
+  const { title, options } = buildSwNotification(payload);
+  await self.registration.showNotification(title, options);
   await notifyOpenClients(payload);
 });
 
@@ -179,31 +201,8 @@ self.addEventListener("push", (event) => {
 
   event.waitUntil(
     (async () => {
-      const title = payload?.notification?.title || payload?.data?.title || "New Notification";
-      const body = payload?.notification?.body || payload?.data?.body || "";
-      const image = payload?.notification?.image || payload?.data?.image || payload?.data?.imageUrl;
-      const isTest = payload?.data?.type === 'test' || String(payload?.data?.isTest) === 'true' || title.toLowerCase().includes('test');
-      const sound = isTest ? undefined : (payload?.data?.sound || (String(payload?.data?.role).toLowerCase() === 'admin' ? '/universfield-new-notification-036-485897.mp3' : '/zomato_sms.mp3'));
-      const notificationKey = getNotificationKey(payload);
-      const clickAction = getTargetPathFromPayload(payload);
-      const iconUrl = image || "/favicon.png";
-
-      await self.registration.showNotification(title, {
-        body,
-        icon: iconUrl,
-        badge: iconUrl,
-        image: image || undefined,
-        tag: notificationKey,
-        renotify: true,
-        silent: isTest,
-        requireInteraction: true,
-        vibrate: isTest ? undefined : [300, 100, 300, 100, 300, 100, 500],
-        data: {
-          ...(payload?.data || {}),
-          click_action: clickAction,
-          sound: sound
-        }
-      });
+      const { title, options } = buildSwNotification(payload);
+      await self.registration.showNotification(title, options);
       await notifyOpenClients(payload);
     })()
   );

@@ -14,10 +14,24 @@ const foodDeliveryWithdrawalSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending', 'approved', 'rejected'],
+        enum: ['awaiting_delivery', 'accepted_by_delivery', 'pending', 'approved', 'rejected'],
         default: 'pending',
         index: true
     },
+    initiatedBy: {
+        type: String,
+        enum: ['delivery', 'admin'],
+        default: 'delivery',
+        index: true
+    },
+    requestedByAdminId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'FoodAdmin',
+        default: null
+    },
+    deliveryAcceptedAt: Date,
+    deliveryRejectedAt: Date,
+    deliveryResponseNote: String,
     paymentMethod: {
         type: String,
         default: 'bank_transfer'

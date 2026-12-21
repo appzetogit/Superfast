@@ -60,8 +60,9 @@ export default function RestaurantGoogleCallback() {
           return
         }
 
+        const refreshToken = searchParams.get("refreshToken")
         // Store authentication data using utility function
-        setAuthData("restaurant", token, user)
+        setAuthData("restaurant", token, user, refreshToken)
 
         // Notify any listeners that auth state has changed
         window.dispatchEvent(new Event("restaurantAuthChanged"))

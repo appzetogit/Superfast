@@ -83,7 +83,13 @@ export function hasModuleAccess(role, module) {
  * @returns {string|null} - Access token or null
  */
 export function getModuleToken(module) {
-  return localStorage.getItem(`${module}_accessToken`);
+  const token = localStorage.getItem(`${module}_accessToken`);
+  if (token) return token;
+  if (module === "user") return localStorage.getItem("auth_customer");
+  if (module === "admin") return localStorage.getItem("auth_admin") || localStorage.getItem("adminToken");
+  if (module === "seller") return localStorage.getItem("auth_seller");
+  if (module === "delivery") return localStorage.getItem("auth_delivery");
+  return null;
 }
 
 /**
@@ -164,9 +170,9 @@ export function isModuleAuthenticated(module) {
     if (userStr) {
       try {
         const user = JSON.parse(userStr);
-        if (!isProfileNameComplete(user)) return false;
+        if (user && !isProfileNameComplete(user)) return false;
       } catch (e) {
-        return false;
+        // Ignore malformed cached user JSON so valid tokens are not wiped
       }
     }
   }

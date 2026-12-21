@@ -91,6 +91,8 @@ const FeedbackExperienceReport = lazy(() => import("@food/pages/admin/reports/Fe
 const TaxReport = lazy(() => import("@food/pages/admin/reports/TaxReport"));
 const RestaurantVATReport = lazy(() => import("@food/pages/admin/reports/RestaurantVATReport"));
 // Transaction Management
+const RestaurantPayouts = lazy(() => import("@food/pages/admin/transactions/RestaurantPayouts"));
+const DeliveryPayouts = lazy(() => import("@food/pages/admin/transactions/DeliveryPayouts"));
 const RestaurantWithdraws = lazy(() => import("@food/pages/admin/transactions/RestaurantWithdraws"));
 const WithdrawMethod = lazy(() => import("@food/pages/admin/transactions/WithdrawMethod"));
 // Employee Management
@@ -298,6 +300,8 @@ export default function AdminRouter() {
             <Route path="tax-report" element={<TaxReport />} />
             <Route path="restaurant-vat-report" element={<RestaurantVATReport />} />
             
+            <Route path="restaurant-payouts" element={<RestaurantPayouts />} />
+            <Route path="delivery-payouts" element={<DeliveryPayouts />} />
             <Route path="restaurant-withdraws" element={<RestaurantWithdraws />} />
             <Route path="withdraw-method" element={<WithdrawMethod />} />
             

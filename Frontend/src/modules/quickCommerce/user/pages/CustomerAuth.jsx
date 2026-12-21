@@ -131,8 +131,8 @@ const CustomerAuth = () => {
         setIsLoading(true);
         try {
             const response = await customerApi.verifyOtp({ phone: formData.phone, otp: formData.otp });
-            const { token, customer } = response.data.result;
-            login({ ...customer, token, role: 'customer' });
+            const { token, refreshToken, customer } = response.data.result;
+            login({ ...customer, token, refreshToken, role: 'customer' });
             toast.success('Successfully Logged In!');
             navigate('/');
         } catch (error) {

@@ -719,7 +719,7 @@ const createAuthTokens = async (sellerId) => {
   const payload = { userId: String(sellerId), role: "SELLER" };
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtRefreshExpiresIn || "90d") || 90 * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({

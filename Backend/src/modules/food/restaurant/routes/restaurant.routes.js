@@ -24,7 +24,8 @@ import {
 } from '../controllers/supportTicket.controller.js';
 import {
     createWithdrawalRequestController,
-    listMyWithdrawalsController
+    listMyWithdrawalsController,
+    respondToAdminPayoutRequestController
 } from '../controllers/withdrawal.controller.js';
 import {
     listCategoriesController,
@@ -115,6 +116,7 @@ router.post('/payout-account/confirm', authMiddleware, requireRestaurant, payout
 router.delete('/payout-account', authMiddleware, requireRestaurant, payoutAccount.reset);
 router.post('/withdraw', authMiddleware, requireRestaurant, createWithdrawalRequestController);
 router.get('/withdrawals', authMiddleware, requireRestaurant, listMyWithdrawalsController);
+router.post('/withdrawals/:id/respond', authMiddleware, requireRestaurant, respondToAdminPayoutRequestController);
 router.post(
     '/profile/profile-image',
     authMiddleware,

@@ -51,7 +51,9 @@ import { createInboxNotifications } from '../../../../core/notifications/notific
 import { FoodDeliveryWallet } from '../../delivery/models/deliveryWallet.model.js';
 import { FoodDeliveryCashDeposit } from '../../delivery/models/foodDeliveryCashDeposit.model.js';
 import { initiateRazorpayRefund } from '../../orders/helpers/razorpay.helper.js';
-import { debitDeliveryForWithdrawal } from '../../../../core/payments/services/autoPayout.service.js';
+import { debitDeliveryForWithdrawal, autoPayWithdrawal, isAutoPayoutEnabled } from '../../../../core/payments/services/autoPayout.service.js';
+import { getIO, rooms } from '../../../../config/socket.js';
+import { FoodNotification } from '../../../../core/notifications/models/notification.model.js';
 import { refundWalletBalance } from '../../user/services/userWallet.service.js';
 import { GlobalSettings } from '../../../common/models/settings.model.js';
 import { FoodOtp } from '../../../../core/otp/otp.model.js';
@@ -575,20 +577,12 @@ export async function getDashboardStats(query = {}) {
                     },
                     platformFeeTotal: {
                         $sum: {
-                            $cond: [
-                                { $in: ['$orderStatus', [...CANCELLED_ORDER_STATUSES, 'refunded']] },
-                                0,
-                                { $ifNull: ['$pricing.platformFee', 0] }
-                            ]
+                            $cond: [{ $eq: ['$orderStatus', 'delivered'] }, { $ifNull: ['$pricing.platformFee', 0] }, 0]
                         }
                     },
                     deliveryFeeTotal: {
                         $sum: {
-                            $cond: [
-                                { $in: ['$orderStatus', [...CANCELLED_ORDER_STATUSES, 'refunded']] },
-                                0,
-                                { $ifNull: ['$pricing.deliveryFee', 0] }
-                            ]
+                            $cond: [{ $eq: ['$orderStatus', 'delivered'] }, { $ifNull: ['$pricing.deliveryFee', 0] }, 0]
                         }
                     },
                     gstTotal: {
@@ -880,12 +874,42 @@ export async function getEarningsReport(query = {}) {
         rider: num('$riderEarning')
     };
     const earningFields = {
-        restaurantShare: { $max: [0, { $subtract: [{ $add: ['$foodSubtotal', num('$pricing.packagingFee')] }, '$commission'] }] },
+        restaurantShare: {
+            $max: [
+                0,
+                {
+                    $subtract: [
+                        { $add: ['$foodSubtotal', num('$pricing.packagingFee')] },
+                        {
+                            $add: [
+                                '$commission',
+                                { $cond: [{ $eq: [{ $ifNull: ['$pricing.discountBearer', 'admin'] }, 'restaurant'] }, '$orderDiscount', 0] }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
         adminShare: {
             $cond: [
                 { $gt: [num('$platformProfit'), 0] },
                 '$platformProfit',
-                { $max: [0, { $subtract: [{ $add: ['$orderPlatformFee', '$orderDeliveryFee', '$commission'] }, '$rider'] }] }
+                {
+                    $max: [
+                        0,
+                        {
+                            $subtract: [
+                                { $add: ['$orderPlatformFee', '$orderDeliveryFee', '$commission'] },
+                                {
+                                    $add: [
+                                        '$rider',
+                                        { $cond: [{ $eq: [{ $ifNull: ['$pricing.discountBearer', 'admin'] }, 'restaurant'] }, 0, '$orderDiscount'] }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
             ]
         }
     };
@@ -5244,11 +5268,11 @@ export async function creditEarningAddonHistory(historyId, notes) {
     doc.creditedNotes = typeof notes === 'string' ? notes.trim() : '';
     await doc.save();
 
-    // 2. Credit the wallet
+    // 2. Credit the wallet (increment totalBonus to stay in sync with DeliveryBonusTransaction and prevent double-counting)
     if (amountToCredit > 0) {
         await FoodDeliveryWallet.findOneAndUpdate(
             { deliveryPartnerId: doc.deliveryPartnerId },
-            { $inc: { balance: amountToCredit, totalEarnings: amountToCredit } },
+            { $inc: { balance: amountToCredit, totalBonus: amountToCredit } },
             { upsert: true }
         );
 
@@ -5982,8 +6006,8 @@ export async function getWithdrawals(query = {}) {
     const skip = (page - 1) * limit;
 
     const filter = {};
-    if (query.status && query.status !== 'all') {
-        filter.status = query.status.toLowerCase();
+    if (query.status && String(query.status).toLowerCase() !== 'all') {
+        filter.status = String(query.status).trim().toLowerCase().replace(/\s+/g, '_');
     }
     if (query.restaurantId && mongoose.Types.ObjectId.isValid(query.restaurantId)) {
         filter.restaurantId = new mongoose.Types.ObjectId(query.restaurantId);
@@ -5999,10 +6023,19 @@ export async function getWithdrawals(query = {}) {
         FoodRestaurantWithdrawal.countDocuments(filter)
     ]);
 
+    const formatWithdrawalStatusLabel = (raw) => {
+        const s = String(raw || '').trim().toLowerCase();
+        if (s === 'awaiting_restaurant') return 'Awaiting Restaurant';
+        if (s === 'accepted_by_restaurant') return 'Accepted By Restaurant';
+        return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Pending';
+    };
+
     // UI expects status with first letter capitalized, and data in 'requests' key
     const requests = withdrawals.map((w) => ({
         ...w,
         id: w._id,
+        rawStatus: w.status,
+        initiatedBy: w.initiatedBy || 'restaurant',
         restaurantName: w.restaurantId?.restaurantName || 'N/A',
         restaurantIdString: w.restaurantId ? `REST${w.restaurantId._id.toString().slice(-6).padStart(6, '0')}` : 'N/A',
         restaurantBankDetails: {
@@ -6013,7 +6046,7 @@ export async function getWithdrawals(query = {}) {
             upiId: w.restaurantId?.upiId || '',
             upiQrImage: w.restaurantId?.upiQrImage || ''
         },
-        status: w.status.charAt(0).toUpperCase() + w.status.slice(1)
+        status: formatWithdrawalStatusLabel(w.status)
     }));
 
     return { requests, total, page, limit };
@@ -6032,7 +6065,7 @@ async function notifyWithdrawalDecision(ownerType, ownerId, withdrawal, nextStat
         await sendNotificationToOwner({
             ownerType,
             ownerId: String(ownerId),
-            payload: { title, body, data: { type, withdrawalId: String(withdrawal._id) } }
+            payload: { title, body, silent: true, data: { type, withdrawalId: String(withdrawal._id), silent: 'true' } }
         });
     } catch (err) {
         console.error('Failed to send FCM notification for withdrawal decision:', err);
@@ -6053,27 +6086,31 @@ async function notifyWithdrawalDecision(ownerType, ownerId, withdrawal, nextStat
     }
 }
 
-export async function updateWithdrawalStatus(id, { status, adminNote, rejectionReason, transactionId }) {
+export async function updateWithdrawalStatus(id, { status, adminNote, rejectionReason, transactionId, paymentMethod }) {
     if (!id || !mongoose.Types.ObjectId.isValid(id)) throw new ValidationError('Invalid withdrawal ID');
 
-    // Only pending -> approved | rejected is allowed ('processed' is treated as approved).
     const requested = String(status || '').trim().toLowerCase();
     const nextStatus = requested === 'processed' ? 'approved' : requested;
     if (!['approved', 'rejected'].includes(nextStatus)) {
         throw new ValidationError('Status must be approved or rejected');
     }
 
+    const allowedFromStatuses = nextStatus === 'approved'
+        ? ['pending', 'accepted_by_restaurant']
+        : ['pending', 'awaiting_restaurant', 'accepted_by_restaurant'];
+
     const update = {
         status: nextStatus,
         adminNote,
         rejectionReason,
         transactionId,
+        ...(paymentMethod ? { paymentMethod } : {}),
         processedAt: new Date()
     };
 
-    // Atomic claim: only a request that is still pending can be decided, and only once.
+    // Atomic claim: only eligible statuses can be decided, and only once.
     const updated = await FoodRestaurantWithdrawal.findOneAndUpdate(
-        { _id: id, status: 'pending' },
+        { _id: id, status: { $in: allowedFromStatuses } },
         { $set: update },
         { new: true, runValidators: true }
     ).populate('restaurantId', 'restaurantName').lean();
@@ -6081,16 +6118,496 @@ export async function updateWithdrawalStatus(id, { status, adminNote, rejectionR
     if (!updated) {
         const existing = await FoodRestaurantWithdrawal.findById(id).select('status').lean();
         if (!existing) throw new ValidationError('Withdrawal request not found');
+        if (existing.status === 'awaiting_restaurant' && nextStatus === 'approved') {
+            throw new ValidationError('Restaurant has not accepted this payout request yet');
+        }
         throw new ValidationError(`Withdrawal is already ${existing.status}`);
+    }
+
+    const rid = updated.restaurantId?._id || updated.restaurantId;
+    if (rid) {
+        await FoodNotification.updateMany(
+            {
+                ownerType: 'RESTAURANT',
+                ownerId: new mongoose.Types.ObjectId(String(rid)),
+                'metadata.withdrawalId': String(id)
+            },
+            { $set: { 'metadata.status': nextStatus } }
+        ).catch(() => {});
     }
 
     await notifyWithdrawalDecision(
         'RESTAURANT',
-        updated.restaurantId?._id || updated.restaurantId,
+        rid,
         updated,
         nextStatus,
         rejectionReason
     );
+
+    return updated;
+}
+
+async function computeRestaurantPayoutSnapshot(restaurantId) {
+    const rid = new mongoose.Types.ObjectId(String(restaurantId));
+    const [txAgg, wdAgg] = await Promise.all([
+        FoodTransaction.aggregate([
+            {
+                $match: {
+                    restaurantId: rid,
+                    status: { $in: ['captured', 'authorized'] },
+                    'settlement.isRestaurantSettled': { $ne: true }
+                }
+            },
+            { $group: { _id: null, totalEarned: { $sum: '$amounts.restaurantShare' } } }
+        ]),
+        FoodRestaurantWithdrawal.aggregate([
+            { $match: { restaurantId: rid } },
+            {
+                $group: {
+                    _id: { $toLower: { $trim: { input: '$status' } } },
+                    total: { $sum: '$amount' }
+                }
+            }
+        ])
+    ]);
+
+    const totalEarned = roundMoney(txAgg[0]?.totalEarned || 0);
+    let totalPaid = 0;
+    let pendingRestaurantWithdrawals = 0;
+    let awaitingAcceptanceAmount = 0;
+    let readyToPayAmount = 0;
+
+    for (const row of wdAgg) {
+        if (row._id === 'approved' || row._id === 'processed') {
+            totalPaid += Number(row.total) || 0;
+        } else if (row._id === 'pending') {
+            pendingRestaurantWithdrawals += Number(row.total) || 0;
+        } else if (row._id === 'awaiting_restaurant') {
+            awaitingAcceptanceAmount += Number(row.total) || 0;
+        } else if (row._id === 'accepted_by_restaurant') {
+            readyToPayAmount += Number(row.total) || 0;
+        }
+    }
+
+    totalPaid = roundMoney(totalPaid);
+    pendingRestaurantWithdrawals = roundMoney(pendingRestaurantWithdrawals);
+    awaitingAcceptanceAmount = roundMoney(awaitingAcceptanceAmount);
+    readyToPayAmount = roundMoney(readyToPayAmount);
+
+    const remainingBalance = Math.max(0, roundMoney(totalEarned - totalPaid));
+    const requestableBalance = Math.max(
+        0,
+        roundMoney(totalEarned - totalPaid - pendingRestaurantWithdrawals - awaitingAcceptanceAmount - readyToPayAmount)
+    );
+
+    return {
+        totalEarned,
+        totalPaid,
+        remainingBalance,
+        pendingRestaurantWithdrawals,
+        awaitingAcceptanceAmount,
+        readyToPayAmount,
+        requestableBalance
+    };
+}
+
+export async function getRestaurantPayoutBalances(query = {}) {
+    const search = String(query.search || '').trim();
+    const filterKey = String(query.filter || 'all').trim().toLowerCase();
+
+    const restaurantFilter = {};
+    if (search) {
+        const regex = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+        restaurantFilter.$or = [
+            { restaurantName: regex },
+            { ownerName: regex },
+            { ownerPhone: regex },
+            { primaryContactNumber: regex },
+            { restaurantId: regex }
+        ];
+    }
+
+    const [restaurants, txTotals, wdTotals, activeAdminRequests, recentWithdrawals] = await Promise.all([
+        FoodRestaurant.find(restaurantFilter)
+            .select('restaurantName ownerName ownerPhone primaryContactNumber status accountHolderName accountNumber ifscCode accountType upiId upiQrImage payoutAccount createdAt')
+            .sort({ createdAt: -1 })
+            .lean(),
+        FoodTransaction.aggregate([
+            {
+                $match: {
+                    status: { $in: ['captured', 'authorized'] },
+                    'settlement.isRestaurantSettled': { $ne: true }
+                }
+            },
+            { $group: { _id: '$restaurantId', totalEarned: { $sum: '$amounts.restaurantShare' }, orderCount: { $sum: 1 } } }
+        ]),
+        FoodRestaurantWithdrawal.aggregate([
+            {
+                $group: {
+                    _id: {
+                        restaurantId: '$restaurantId',
+                        status: { $toLower: { $trim: { input: '$status' } } }
+                    },
+                    total: { $sum: '$amount' }
+                }
+            }
+        ]),
+        FoodRestaurantWithdrawal.find({
+            initiatedBy: 'admin',
+            status: { $in: ['awaiting_restaurant', 'accepted_by_restaurant'] }
+        })
+            .sort({ createdAt: -1 })
+            .lean(),
+        FoodRestaurantWithdrawal.find({})
+            .sort({ createdAt: -1 })
+            .limit(1000)
+            .lean()
+    ]);
+
+    const earnedMap = new Map(txTotals.map((t) => [String(t._id), { totalEarned: roundMoney(t.totalEarned), orderCount: t.orderCount || 0 }]));
+    const wdMap = new Map();
+    for (const row of wdTotals) {
+        const rid = String(row._id?.restaurantId || '');
+        const st = row._id?.status || '';
+        if (!rid) continue;
+        if (!wdMap.has(rid)) wdMap.set(rid, {});
+        wdMap.get(rid)[st] = (wdMap.get(rid)[st] || 0) + (Number(row.total) || 0);
+    }
+
+    const activeAdminByRest = new Map();
+    for (const reqDoc of activeAdminRequests) {
+        const rid = String(reqDoc.restaurantId);
+        if (!activeAdminByRest.has(rid)) activeAdminByRest.set(rid, []);
+        activeAdminByRest.get(rid).push(reqDoc);
+    }
+
+    const historyByRest = new Map();
+    for (const w of recentWithdrawals) {
+        const rid = String(w.restaurantId);
+        if (!historyByRest.has(rid)) historyByRest.set(rid, []);
+        const arr = historyByRest.get(rid);
+        if (arr.length < 10) arr.push(w);
+    }
+
+    let rows = restaurants.map((r) => {
+        const rid = String(r._id);
+        const earnedInfo = earnedMap.get(rid) || { totalEarned: 0, orderCount: 0 };
+        const w = wdMap.get(rid) || {};
+        const totalPaid = roundMoney((w.approved || 0) + (w.processed || 0));
+        const pendingRestaurantWithdrawals = roundMoney(w.pending || 0);
+        const awaitingAcceptanceAmount = roundMoney(w.awaiting_restaurant || 0);
+        const readyToPayAmount = roundMoney(w.accepted_by_restaurant || 0);
+        const totalEarned = earnedInfo.totalEarned;
+        const remainingBalance = Math.max(0, roundMoney(totalEarned - totalPaid));
+        const requestableBalance = Math.max(
+            0,
+            roundMoney(totalEarned - totalPaid - pendingRestaurantWithdrawals - awaitingAcceptanceAmount - readyToPayAmount)
+        );
+        const activeRequests = activeAdminByRest.get(rid) || [];
+        const pa = r.payoutAccount || {};
+        const payoutVerified = Boolean(pa.status === 'verified' && pa.confirmed && pa.fundAccountId);
+
+        return {
+            _id: r._id,
+            id: rid,
+            restaurantIdString: `REST${rid.slice(-6).padStart(6, '0')}`,
+            restaurantName: r.restaurantName || 'N/A',
+            ownerName: r.ownerName || '',
+            phone: r.ownerPhone || r.primaryContactNumber || '',
+            restaurantStatus: r.status || 'pending',
+            orderCount: earnedInfo.orderCount,
+            totalEarned,
+            totalPaid,
+            remainingBalance,
+            pendingRestaurantWithdrawals,
+            awaitingAcceptanceAmount,
+            readyToPayAmount,
+            requestableBalance,
+            activeAdminRequests: activeRequests,
+            recentWithdrawals: historyByRest.get(rid) || [],
+            payoutVerified,
+            bankDetails: {
+                accountHolderName: r.accountHolderName || '',
+                accountNumber: r.accountNumber || '',
+                ifscCode: r.ifscCode || '',
+                accountType: r.accountType || '',
+                upiId: r.upiId || '',
+                upiQrImage: r.upiQrImage || ''
+            }
+        };
+    });
+
+    const summary = rows.reduce(
+        (acc, r) => {
+            acc.totalEarned = roundMoney(acc.totalEarned + r.totalEarned);
+            acc.totalPaid = roundMoney(acc.totalPaid + r.totalPaid);
+            acc.totalRemaining = roundMoney(acc.totalRemaining + r.remainingBalance);
+            if (r.remainingBalance > 0) acc.restaurantsWithDue += 1;
+            if (r.awaitingAcceptanceAmount > 0) acc.awaitingCount += 1;
+            if (r.readyToPayAmount > 0) acc.readyToPayCount += 1;
+            return acc;
+        },
+        {
+            totalEarned: 0,
+            totalPaid: 0,
+            totalRemaining: 0,
+            restaurantsWithDue: 0,
+            awaitingCount: 0,
+            readyToPayCount: 0
+        }
+    );
+
+    if (filterKey === 'due') {
+        rows = rows.filter((r) => r.remainingBalance > 0);
+    } else if (filterKey === 'paid') {
+        rows = rows.filter((r) => r.totalPaid > 0 && r.remainingBalance <= 0);
+    } else if (filterKey === 'awaiting_restaurant') {
+        rows = rows.filter((r) => r.awaitingAcceptanceAmount > 0);
+    } else if (filterKey === 'accepted_by_restaurant') {
+        rows = rows.filter((r) => r.readyToPayAmount > 0);
+    }
+
+    rows.sort((a, b) => {
+        // Prioritize ready-to-pay & awaiting, then highest remaining balance
+        if ((b.readyToPayAmount > 0) !== (a.readyToPayAmount > 0)) {
+            return b.readyToPayAmount > 0 ? 1 : -1;
+        }
+        if ((b.awaitingAcceptanceAmount > 0) !== (a.awaitingAcceptanceAmount > 0)) {
+            return b.awaitingAcceptanceAmount > 0 ? 1 : -1;
+        }
+        return b.remainingBalance - a.remainingBalance;
+    });
+
+    return {
+        restaurants: rows,
+        summary,
+        autoPayoutEnabled: isAutoPayoutEnabled()
+    };
+}
+
+export async function createAdminRestaurantPayoutRequest({ restaurantId, amount, adminNote, adminId } = {}) {
+    if (!restaurantId || !mongoose.Types.ObjectId.isValid(String(restaurantId))) {
+        throw new ValidationError('Invalid restaurant ID');
+    }
+    const parsedAmount = roundMoney(Number(amount));
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+        throw new ValidationError('Amount must be at least ₹1');
+    }
+
+    const restaurant = await FoodRestaurant.findById(restaurantId)
+        .select('restaurantName ownerName ownerPhone accountHolderName accountNumber ifscCode')
+        .lean();
+    if (!restaurant) {
+        throw new ValidationError('Restaurant not found');
+    }
+
+    const snapshot = await computeRestaurantPayoutSnapshot(restaurantId);
+    if (parsedAmount > snapshot.requestableBalance) {
+        throw new ValidationError(`Amount exceeds available requestable balance (₹${snapshot.requestableBalance})`);
+    }
+
+    const withdrawal = await FoodRestaurantWithdrawal.create({
+        restaurantId,
+        amount: parsedAmount,
+        status: 'awaiting_restaurant',
+        initiatedBy: 'admin',
+        requestedByAdminId: adminId && mongoose.Types.ObjectId.isValid(String(adminId)) ? adminId : null,
+        adminNote: String(adminNote || '').trim(),
+        bankDetails: {
+            accountHolderName: restaurant.accountHolderName || '',
+            accountNumber: restaurant.accountNumber || '',
+            ifscCode: restaurant.ifscCode || '',
+            bankName: ''
+        }
+    });
+
+    // Race check: make sure parallel admin/restaurant requests did not exceed earned balance.
+    const after = await computeRestaurantPayoutSnapshot(restaurantId);
+    if (after.totalEarned < after.totalPaid + after.pendingRestaurantWithdrawals + after.awaitingAcceptanceAmount + after.readyToPayAmount) {
+        await FoodRestaurantWithdrawal.deleteOne({ _id: withdrawal._id, status: 'awaiting_restaurant' });
+        throw new ValidationError('Insufficient remaining balance for this payout request');
+    }
+
+    const title = '💸 Payout Request from Admin';
+    const noteSuffix = withdrawal.adminNote ? ` Note: ${withdrawal.adminNote}` : '';
+    const message = `Admin has initiated a payout of ₹${parsedAmount.toLocaleString('en-IN')} for your restaurant. Please accept to receive payment.${noteSuffix}`;
+
+    try {
+        await createInboxNotifications({
+            notifications: [{
+                ownerType: 'RESTAURANT',
+                ownerId: String(restaurantId),
+                title,
+                message,
+                link: '/food/restaurant/notifications',
+                category: 'payout_request',
+                metadata: {
+                    type: 'ADMIN_PAYOUT_REQUEST',
+                    withdrawalId: String(withdrawal._id),
+                    amount: parsedAmount,
+                    status: 'awaiting_restaurant',
+                    adminNote: withdrawal.adminNote || ''
+                }
+            }]
+        });
+    } catch (err) {
+        console.error('Failed to create inbox notification for admin payout request:', err);
+    }
+
+    try {
+        await sendNotificationToOwner({
+            ownerType: 'RESTAURANT',
+            ownerId: String(restaurantId),
+            payload: {
+                title,
+                body: message,
+                silent: true,
+                data: {
+                    type: 'ADMIN_PAYOUT_REQUEST',
+                    withdrawalId: String(withdrawal._id),
+                    amount: String(parsedAmount),
+                    targetUrl: '/restaurant/notifications',
+                    silent: 'true'
+                }
+            }
+        });
+    } catch (err) {
+        console.error('Failed to send push notification for admin payout request:', err);
+    }
+
+    try {
+        const io = getIO();
+        if (io) {
+            io.to(rooms.restaurant(restaurantId)).emit('restaurant_notification', {
+                type: 'ADMIN_PAYOUT_REQUEST',
+                withdrawalId: String(withdrawal._id),
+                amount: parsedAmount,
+                title,
+                message
+            });
+        }
+    } catch (err) {
+        console.error('Failed to emit socket event for admin payout request:', err);
+    }
+
+    return withdrawal.toObject();
+}
+
+export async function payAcceptedAdminPayoutRequest(id, { transactionId, paymentMethod, adminNote, useAutoPayout } = {}) {
+    if (!id || !mongoose.Types.ObjectId.isValid(String(id))) {
+        throw new ValidationError('Invalid payout request ID');
+    }
+
+    const existing = await FoodRestaurantWithdrawal.findById(id).lean();
+    if (!existing) throw new ValidationError('Payout request not found');
+    if (existing.status === 'awaiting_restaurant') {
+        throw new ValidationError('Restaurant has not accepted this payout request yet');
+    }
+    if (existing.status !== 'accepted_by_restaurant' && existing.status !== 'pending') {
+        throw new ValidationError(`Payout request is already ${existing.status}`);
+    }
+
+    if (useAutoPayout && isAutoPayoutEnabled()) {
+        const payout = await autoPayWithdrawal('restaurant', id);
+        if (payout.paid) {
+            const latest = await FoodRestaurantWithdrawal.findById(id).lean();
+            await FoodNotification.updateMany(
+                {
+                    ownerType: 'RESTAURANT',
+                    ownerId: new mongoose.Types.ObjectId(String(existing.restaurantId)),
+                    'metadata.withdrawalId': String(id)
+                },
+                { $set: { 'metadata.status': 'approved' } }
+            ).catch(() => {});
+            await notifyWithdrawalDecision('RESTAURANT', existing.restaurantId, latest || existing, 'approved');
+            return latest || existing;
+        }
+        throw new ValidationError(payout.error || `Auto payout skipped (${payout.skipped || 'not ready'}). Please pay manually with Transaction ID.`);
+    }
+
+    const updated = await FoodRestaurantWithdrawal.findOneAndUpdate(
+        { _id: id, status: { $in: ['accepted_by_restaurant', 'pending'] } },
+        {
+            $set: {
+                status: 'approved',
+                paymentMethod: String(paymentMethod || 'bank_transfer').trim() || 'bank_transfer',
+                transactionId: String(transactionId || '').trim(),
+                ...(adminNote !== undefined ? { adminNote: String(adminNote).trim() } : {}),
+                processedAt: new Date()
+            }
+        },
+        { new: true }
+    ).lean();
+
+    if (!updated) {
+        throw new ValidationError('Could not settle payout request');
+    }
+
+    await FoodNotification.updateMany(
+        {
+            ownerType: 'RESTAURANT',
+            ownerId: new mongoose.Types.ObjectId(String(updated.restaurantId)),
+            'metadata.withdrawalId': String(id)
+        },
+        { $set: { 'metadata.status': 'approved' } }
+    ).catch(() => {});
+
+    const title = '✅ Payout Paid';
+    const body = `Your payout of ₹${updated.amount} has been paid${updated.transactionId ? ` (Ref: ${updated.transactionId})` : '.'}`;
+    try {
+        await sendNotificationToOwner({
+            ownerType: 'RESTAURANT',
+            ownerId: String(updated.restaurantId),
+            payload: { title, body, silent: true, data: { type: 'PAYOUT_PAID', withdrawalId: String(updated._id), silent: 'true' } }
+        });
+    } catch {}
+    try {
+        await createInboxNotifications({
+            notifications: [{
+                ownerType: 'RESTAURANT',
+                ownerId: String(updated.restaurantId),
+                title,
+                message: body,
+                category: 'withdrawal',
+                metadata: { type: 'PAYOUT_PAID', withdrawalId: String(updated._id), amount: updated.amount, status: 'approved' }
+            }]
+        });
+    } catch {}
+
+    return updated;
+}
+
+export async function cancelAdminPayoutRequest(id, { reason } = {}) {
+    if (!id || !mongoose.Types.ObjectId.isValid(String(id))) {
+        throw new ValidationError('Invalid payout request ID');
+    }
+    const rejectionReason = String(reason || 'Cancelled by admin').trim();
+    const updated = await FoodRestaurantWithdrawal.findOneAndUpdate(
+        { _id: id, initiatedBy: 'admin', status: { $in: ['awaiting_restaurant', 'accepted_by_restaurant'] } },
+        {
+            $set: {
+                status: 'rejected',
+                rejectionReason,
+                processedAt: new Date()
+            }
+        },
+        { new: true }
+    ).lean();
+
+    if (!updated) {
+        const existing = await FoodRestaurantWithdrawal.findById(id).select('status').lean();
+        if (!existing) throw new ValidationError('Payout request not found');
+        throw new ValidationError(`Payout request is already ${existing.status}`);
+    }
+
+    await FoodNotification.updateMany(
+        {
+            ownerType: 'RESTAURANT',
+            ownerId: new mongoose.Types.ObjectId(String(updated.restaurantId)),
+            'metadata.withdrawalId': String(id)
+        },
+        { $set: { 'metadata.status': 'rejected' } }
+    ).catch(() => {});
 
     return updated;
 }
@@ -6100,9 +6617,20 @@ export async function getDeliveryWithdrawals(query = {}) {
     const page = parseInt(query.page, 10) || 1;
     const skip = (page - 1) * limit;
 
+    const formatDeliveryWithdrawalLabel = (s) => {
+        const val = String(s || '').toLowerCase();
+        if (val === 'awaiting_delivery') return 'Awaiting Delivery';
+        if (val === 'accepted_by_delivery') return 'Accepted By Delivery';
+        if (val === 'approved') return 'Approved';
+        if (val === 'rejected') return 'Rejected';
+        if (val === 'pending') return 'Pending';
+        return val ? val.charAt(0).toUpperCase() + val.slice(1) : 'Pending';
+    };
+
     const filter = {};
     if (query.status && query.status !== 'All') {
-        filter.status = query.status.toLowerCase();
+        const normalizedStatus = String(query.status).trim().toLowerCase().replace(/\s+/g, '_');
+        filter.status = normalizedStatus;
     }
 
     if (query.search) {
@@ -6128,7 +6656,9 @@ export async function getDeliveryWithdrawals(query = {}) {
         deliveryName: w.deliveryPartnerId?.name || 'N/A',
         deliveryPhone: w.deliveryPartnerId?.phone || 'N/A',
         deliveryIdString: w.deliveryPartnerId?.profilePartnerId || w.deliveryPartnerId?.phone || 'N/A',
-        status: w.status.charAt(0).toUpperCase() + w.status.slice(1)
+        rawStatus: w.status,
+        initiatedBy: w.initiatedBy || 'delivery',
+        status: formatDeliveryWithdrawalLabel(w.status)
     }));
 
     return { requests, total, page, limit };
@@ -6137,7 +6667,7 @@ export async function getDeliveryWithdrawals(query = {}) {
 export async function updateDeliveryWithdrawalStatus(id, { status, adminNote, rejectionReason, transactionId }) {
     if (!id || !mongoose.Types.ObjectId.isValid(id)) throw new ValidationError('Invalid withdrawal ID');
 
-    // Only pending -> approved | rejected is allowed ('processed' is treated as approved).
+    // pending | accepted_by_delivery -> approved | rejected ('processed' is treated as approved).
     const requested = String(status || '').trim().toLowerCase();
     const nextStatus = requested === 'processed' ? 'approved' : requested;
     if (!['approved', 'rejected'].includes(nextStatus)) {
@@ -6152,10 +6682,10 @@ export async function updateDeliveryWithdrawalStatus(id, { status, adminNote, re
         processedAt: new Date()
     };
 
-    // Atomic claim FIRST: flips pending -> decided exactly once, so two admins (or a double
-    // click) can never debit the wallet twice.
+    // Atomic claim FIRST: flips pending/accepted_by_delivery -> decided exactly once, so two admins
+    // (or a double click) can never debit the wallet twice.
     const claimed = await FoodDeliveryWithdrawal.findOneAndUpdate(
-        { _id: id, status: 'pending' },
+        { _id: id, status: { $in: ['pending', 'accepted_by_delivery'] } },
         { $set: update },
         { new: false, runValidators: true }
     ).lean();
@@ -6163,6 +6693,9 @@ export async function updateDeliveryWithdrawalStatus(id, { status, adminNote, re
     if (!claimed) {
         const existing = await FoodDeliveryWithdrawal.findById(id).select('status').lean();
         if (!existing) throw new ValidationError('Withdrawal request not found');
+        if (existing.status === 'awaiting_delivery') {
+            throw new ValidationError('Delivery partner has not accepted this payout request yet');
+        }
         throw new ValidationError(`Withdrawal is already ${existing.status}`);
     }
 
@@ -6172,21 +6705,405 @@ export async function updateDeliveryWithdrawalStatus(id, { status, adminNote, re
             try {
                 await debitDeliveryForWithdrawal(claimed, { transactionId });
             } catch (err) {
-                // Debit failed: put the request back to pending so nothing is half-done.
+                // Debit failed: put the request back to previous status so nothing is half-done.
                 await FoodDeliveryWithdrawal.updateOne(
                     { _id: id, status: 'approved' },
-                    { $set: { status: 'pending' }, $unset: { processedAt: '', transactionId: '' } }
+                    { $set: { status: claimed.status || 'pending' }, $unset: { processedAt: '', transactionId: '' } }
                 );
                 throw err;
             }
         }
     }
 
+    await FoodNotification.updateMany(
+        {
+            ownerType: 'DELIVERY_PARTNER',
+            ownerId: new mongoose.Types.ObjectId(String(claimed.deliveryPartnerId)),
+            'metadata.withdrawalId': String(id)
+        },
+        { $set: { 'metadata.status': nextStatus } }
+    ).catch(() => {});
+
     await notifyWithdrawalDecision('DELIVERY_PARTNER', claimed.deliveryPartnerId, claimed, nextStatus, rejectionReason);
 
     return FoodDeliveryWithdrawal.findById(id)
         .populate('deliveryPartnerId', 'name phone profilePartnerId')
         .lean();
+}
+
+export async function getDeliveryPayoutBalances(query = {}) {
+    const search = typeof query.search === 'string' ? query.search.trim() : '';
+    const filterStatus = String(query.filter || 'all').trim().toLowerCase();
+
+    const partnerFilter = { status: 'approved', requestType: { $ne: 'VEHICLE_CHANGE' } };
+    if (search) {
+        const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        partnerFilter.$or = [
+            { name: rx },
+            { phone: rx },
+            { profilePartnerId: rx }
+        ];
+    }
+
+    const partners = await FoodDeliveryPartner.find(partnerFilter)
+        .select('name phone profilePartnerId bankAccountNumber bankIfscCode bankName bankAccountHolderName upiId upiQrCode payoutAccount')
+        .sort({ createdAt: -1 })
+        .lean();
+
+    const partnerIds = partners.map((p) => p._id);
+
+    const allWithdrawals = partnerIds.length > 0
+        ? await FoodDeliveryWithdrawal.find({ deliveryPartnerId: { $in: partnerIds } })
+            .sort({ createdAt: -1 })
+            .lean()
+        : [];
+
+    const withdrawalsByPartner = new Map();
+    for (const w of allWithdrawals) {
+        const key = String(w.deliveryPartnerId);
+        if (!withdrawalsByPartner.has(key)) withdrawalsByPartner.set(key, []);
+        withdrawalsByPartner.get(key).push(w);
+    }
+
+    const rows = await Promise.all(partners.map(async (p) => {
+        const key = String(p._id);
+        const wallet = await getDeliveryPartnerWalletEnhanced(key);
+        const list = withdrawalsByPartner.get(key) || [];
+        const activeAdminRequests = list.filter(
+            (w) => w.initiatedBy === 'admin' && ['awaiting_delivery', 'accepted_by_delivery'].includes(w.status)
+        );
+        const pa = p.payoutAccount || null;
+        const payoutVerified = Boolean(pa?.status === 'verified' && pa?.confirmed && pa?.fundAccountId);
+
+        const cashInHand = roundMoney(wallet?.cashInHand || 0);
+        const grossRemainingBalance = roundMoney(wallet?.remainingBalance ?? wallet?.pocketBalance ?? 0);
+        const netRemainingBalance = Math.max(0, roundMoney(grossRemainingBalance - cashInHand));
+        const netRequestableBalance = Math.max(0, roundMoney((wallet?.pocketBalance || 0) - cashInHand));
+
+        return {
+            id: key,
+            name: p.name || 'Unnamed Partner',
+            phone: p.phone || '',
+            partnerIdString: p.profilePartnerId || p.phone || '',
+            totalOrderEarnings: roundMoney(wallet?.totalEarned || 0),
+            totalBonus: roundMoney(wallet?.totalBonus || 0),
+            totalEarned: roundMoney(wallet?.totalEarnedCombined ?? ((wallet?.totalEarned || 0) + (wallet?.totalBonus || 0))),
+            totalPaid: roundMoney(wallet?.totalPaid ?? wallet?.totalWithdrawn ?? 0),
+            grossRemainingBalance,
+            remainingBalance: netRemainingBalance,
+            pendingDeliveryWithdrawals: roundMoney(wallet?.pendingWithdrawalsOnly || 0),
+            awaitingAcceptanceAmount: roundMoney(wallet?.awaitingAcceptanceAmount || 0),
+            readyToPayAmount: roundMoney(wallet?.readyToPayAmount || 0),
+            requestableBalance: netRequestableBalance,
+            cashInHand,
+            totalDeliveries: Number(wallet?.totalDeliveries || 0),
+            payoutVerified,
+            bankDetails: {
+                accountNumber: p.bankAccountNumber || '',
+                ifscCode: p.bankIfscCode || '',
+                bankName: p.bankName || '',
+                accountHolderName: p.bankAccountHolderName || '',
+                upiId: p.upiId || '',
+                upiQrCode: p.upiQrCode || ''
+            },
+            activeAdminRequests,
+            recentWithdrawals: list.slice(0, 10)
+        };
+    }));
+
+    const summary = rows.reduce(
+        (acc, r) => {
+            acc.totalEarned = roundMoney(acc.totalEarned + r.totalEarned);
+            acc.totalPaid = roundMoney(acc.totalPaid + r.totalPaid);
+            acc.totalCashInHand = roundMoney(acc.totalCashInHand + r.cashInHand);
+            acc.totalRemaining = roundMoney(acc.totalRemaining + r.remainingBalance);
+            if (r.remainingBalance > 0) acc.partnersWithDue += 1;
+            acc.awaitingCount += r.activeAdminRequests.filter((x) => x.status === 'awaiting_delivery').length;
+            acc.readyToPayCount += r.activeAdminRequests.filter((x) => x.status === 'accepted_by_delivery').length;
+            return acc;
+        },
+        { totalEarned: 0, totalPaid: 0, totalCashInHand: 0, totalRemaining: 0, partnersWithDue: 0, awaitingCount: 0, readyToPayCount: 0 }
+    );
+
+    const filteredRows = rows.filter((r) => {
+        if (filterStatus === 'due') return r.remainingBalance > 0;
+        if (filterStatus === 'awaiting_delivery') return r.activeAdminRequests.some((x) => x.status === 'awaiting_delivery');
+        if (filterStatus === 'accepted_by_delivery') return r.activeAdminRequests.some((x) => x.status === 'accepted_by_delivery');
+        if (filterStatus === 'paid') return r.totalPaid > 0 && r.remainingBalance <= 0;
+        return true;
+    });
+
+    return {
+        partners: filteredRows,
+        summary,
+        autoPayoutEnabled: isAutoPayoutEnabled()
+    };
+}
+
+export async function createAdminDeliveryPayoutRequest({ deliveryPartnerId, amount, adminNote, adminId } = {}) {
+    if (!deliveryPartnerId || !mongoose.Types.ObjectId.isValid(String(deliveryPartnerId))) {
+        throw new ValidationError('Invalid delivery partner ID');
+    }
+    const parsedAmount = roundMoney(Number(amount));
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+        throw new ValidationError('Minimum payout request amount is ₹1');
+    }
+
+    const partner = await FoodDeliveryPartner.findById(deliveryPartnerId).lean();
+    if (!partner) throw new ValidationError('Delivery partner not found');
+
+    const before = await getDeliveryPartnerWalletEnhanced(deliveryPartnerId);
+    const cashInHand = roundMoney(before.cashInHand || 0);
+    const maxPayableAfterCash = Math.max(0, roundMoney(before.pocketBalance - cashInHand));
+    if (parsedAmount > maxPayableAfterCash) {
+        throw new ValidationError(
+            cashInHand > 0
+                ? `Amount exceeds net payout balance after Cash in Hand of ₹${cashInHand.toFixed(2)} (Max: ₹${maxPayableAfterCash.toFixed(2)})`
+                : `Amount exceeds available payout balance (₹${maxPayableAfterCash.toFixed(2)})`
+        );
+    }
+
+    const withdrawal = await FoodDeliveryWithdrawal.create({
+        deliveryPartnerId: partner._id,
+        amount: parsedAmount,
+        status: 'awaiting_delivery',
+        initiatedBy: 'admin',
+        requestedByAdminId: adminId && mongoose.Types.ObjectId.isValid(String(adminId)) ? adminId : null,
+        paymentMethod: partner.upiId ? 'upi' : 'bank_transfer',
+        bankDetails: {
+            accountNumber: partner.bankAccountNumber || '',
+            ifscCode: partner.bankIfscCode || '',
+            bankName: partner.bankName || '',
+            accountHolderName: partner.bankAccountHolderName || partner.name || ''
+        },
+        upiId: partner.upiId || '',
+        upiQrCode: partner.upiQrCode || '',
+        adminNote: String(adminNote || '').trim()
+    });
+
+    // Race guard against parallel admin/rider requests
+    const after = await getDeliveryPartnerWalletEnhanced(deliveryPartnerId);
+    const afterCashInHand = roundMoney(after.cashInHand || 0);
+    if (roundMoney(after.pocketBalanceRaw - afterCashInHand) < 0) {
+        await FoodDeliveryWithdrawal.deleteOne({ _id: withdrawal._id, status: 'awaiting_delivery' });
+        throw new ValidationError('Insufficient remaining balance after Cash in Hand for this payout request');
+    }
+
+    const title = '💸 Payout Request from Admin';
+    const message = `Admin has initiated a payout request of ₹${parsedAmount.toFixed(2)}. Please open Notifications or Pocket & accept so admin can release the payment.`;
+
+    try {
+        await createInboxNotifications({
+            notifications: [{
+                ownerType: 'DELIVERY_PARTNER',
+                ownerId: partner._id,
+                title,
+                message,
+                link: '/food/delivery/notifications',
+                category: 'payout_request',
+                metadata: {
+                    type: 'ADMIN_PAYOUT_REQUEST',
+                    withdrawalId: String(withdrawal._id),
+                    amount: parsedAmount,
+                    status: 'awaiting_delivery',
+                    adminNote: withdrawal.adminNote || ''
+                }
+            }]
+        });
+    } catch (err) {
+        console.error('Failed to create inbox notification for admin delivery payout request:', err);
+    }
+
+    try {
+        await sendNotificationToOwner({
+            ownerType: 'DELIVERY_PARTNER',
+            ownerId: String(deliveryPartnerId),
+            payload: {
+                title,
+                body: message,
+                silent: true,
+                data: {
+                    type: 'ADMIN_PAYOUT_REQUEST',
+                    withdrawalId: String(withdrawal._id),
+                    amount: String(parsedAmount),
+                    targetUrl: '/food/delivery/notifications',
+                    silent: 'true'
+                }
+            }
+        });
+    } catch (err) {
+        console.error('Failed to send push notification for admin delivery payout request:', err);
+    }
+
+    try {
+        const io = getIO();
+        if (io && rooms?.delivery) {
+            io.to(rooms.delivery(deliveryPartnerId)).emit('delivery_notification', {
+                type: 'ADMIN_PAYOUT_REQUEST',
+                withdrawalId: String(withdrawal._id),
+                amount: parsedAmount,
+                title,
+                message
+            });
+        }
+    } catch (err) {
+        console.error('Failed to emit socket event for admin delivery payout request:', err);
+    }
+
+    return withdrawal.toObject();
+}
+
+export async function payAcceptedAdminDeliveryPayoutRequest(id, { transactionId, paymentMethod, adminNote, useAutoPayout } = {}) {
+    if (!id || !mongoose.Types.ObjectId.isValid(String(id))) {
+        throw new ValidationError('Invalid payout request ID');
+    }
+
+    const existing = await FoodDeliveryWithdrawal.findById(id).lean();
+    if (!existing) throw new ValidationError('Payout request not found');
+    if (existing.status === 'awaiting_delivery') {
+        throw new ValidationError('Delivery partner has not accepted this payout request yet');
+    }
+    if (existing.status !== 'accepted_by_delivery' && existing.status !== 'pending') {
+        throw new ValidationError(`Payout request is already ${existing.status}`);
+    }
+
+    if (useAutoPayout && isAutoPayoutEnabled()) {
+        const payout = await autoPayWithdrawal('delivery', id);
+        if (payout.paid) {
+            const latest = await FoodDeliveryWithdrawal.findById(id).lean();
+            await FoodNotification.updateMany(
+                {
+                    ownerType: 'DELIVERY_PARTNER',
+                    ownerId: new mongoose.Types.ObjectId(String(existing.deliveryPartnerId)),
+                    'metadata.withdrawalId': String(id)
+                },
+                { $set: { 'metadata.status': 'approved' } }
+            ).catch(() => {});
+            await notifyWithdrawalDecision('DELIVERY_PARTNER', existing.deliveryPartnerId, latest || existing, 'approved');
+            return latest || existing;
+        }
+        throw new ValidationError(payout.error || `Auto payout skipped (${payout.skipped || 'not ready'}). Please pay manually with Transaction ID.`);
+    }
+
+    const updated = await FoodDeliveryWithdrawal.findOneAndUpdate(
+        { _id: id, status: { $in: ['accepted_by_delivery', 'pending'] } },
+        {
+            $set: {
+                status: 'approved',
+                paymentMethod: String(paymentMethod || existing.paymentMethod || 'bank_transfer').trim() || 'bank_transfer',
+                transactionId: String(transactionId || '').trim(),
+                ...(adminNote !== undefined ? { adminNote: String(adminNote).trim() } : {}),
+                processedAt: new Date()
+            }
+        },
+        { new: true }
+    ).lean();
+
+    if (!updated) {
+        throw new ValidationError('Could not settle payout request');
+    }
+
+    try {
+        await debitDeliveryForWithdrawal(updated, { transactionId: updated.transactionId, adminPayout: true });
+    } catch (err) {
+        await FoodDeliveryWithdrawal.updateOne(
+            { _id: id, status: 'approved' },
+            { $set: { status: existing.status }, $unset: { processedAt: '', transactionId: '' } }
+        );
+        throw err;
+    }
+
+    await FoodNotification.updateMany(
+        {
+            ownerType: 'DELIVERY_PARTNER',
+            ownerId: new mongoose.Types.ObjectId(String(updated.deliveryPartnerId)),
+            'metadata.withdrawalId': String(id)
+        },
+        { $set: { 'metadata.status': 'approved' } }
+    ).catch(() => {});
+
+    const title = '✅ Payout Paid';
+    const body = `Your payout of ₹${updated.amount} has been paid${updated.transactionId ? ` (Ref: ${updated.transactionId})` : '.'}`;
+    try {
+        await sendNotificationToOwner({
+            ownerType: 'DELIVERY_PARTNER',
+            ownerId: String(updated.deliveryPartnerId),
+            payload: { title, body, silent: true, data: { type: 'PAYOUT_PAID', withdrawalId: String(updated._id), targetUrl: '/food/delivery/notifications', silent: 'true' } }
+        });
+    } catch {}
+    try {
+        await createInboxNotifications({
+            notifications: [{
+                ownerType: 'DELIVERY_PARTNER',
+                ownerId: new mongoose.Types.ObjectId(String(updated.deliveryPartnerId)),
+                title,
+                message: body,
+                link: '/food/delivery/notifications',
+                category: 'withdrawal',
+                metadata: { type: 'PAYOUT_PAID', withdrawalId: String(updated._id), amount: updated.amount, status: 'approved' }
+            }]
+        });
+    } catch {}
+    try {
+        const io = getIO();
+        if (io && rooms?.delivery) {
+            io.to(rooms.delivery(updated.deliveryPartnerId)).emit('delivery_notification', {
+                type: 'PAYOUT_PAID',
+                withdrawalId: String(updated._id),
+                amount: updated.amount,
+                title,
+                message: body
+            });
+        }
+    } catch {}
+
+    return updated;
+}
+
+export async function cancelAdminDeliveryPayoutRequest(id, { reason } = {}) {
+    if (!id || !mongoose.Types.ObjectId.isValid(String(id))) {
+        throw new ValidationError('Invalid payout request ID');
+    }
+    const rejectionReason = String(reason || 'Cancelled by admin').trim();
+    const updated = await FoodDeliveryWithdrawal.findOneAndUpdate(
+        { _id: id, initiatedBy: 'admin', status: { $in: ['awaiting_delivery', 'accepted_by_delivery'] } },
+        {
+            $set: {
+                status: 'rejected',
+                rejectionReason,
+                processedAt: new Date()
+            }
+        },
+        { new: true }
+    ).lean();
+
+    if (!updated) {
+        throw new ValidationError('Active admin delivery payout request not found');
+    }
+
+    await FoodNotification.updateMany(
+        {
+            ownerType: 'DELIVERY_PARTNER',
+            ownerId: new mongoose.Types.ObjectId(String(updated.deliveryPartnerId)),
+            'metadata.withdrawalId': String(id)
+        },
+        { $set: { 'metadata.status': 'rejected' } }
+    ).catch(() => {});
+
+    try {
+        const io = getIO();
+        if (io && rooms?.delivery) {
+            io.to(rooms.delivery(updated.deliveryPartnerId)).emit('delivery_notification', {
+                type: 'PAYOUT_CANCELLED',
+                withdrawalId: String(updated._id),
+                amount: updated.amount,
+                title: 'Payout Request Cancelled',
+                message: rejectionReason
+            });
+        }
+    } catch {}
+
+    return updated;
 }
 
 /**
@@ -6250,14 +7167,24 @@ export async function updateDeliveryBoyWallet(dto) {
     const { deliveryId, pocketBalance, cashInHand } = dto;
     const wallet = await getDeliveryPartnerWalletEnhanced(deliveryId);
 
-    // Adjust Pocket Balance via Bonus/Adjustment
-    const pocketDiff = Number(pocketBalance) - wallet.pocketBalance;
-    if (Math.abs(pocketDiff) > 0.01) {
+    // Adjust Pocket Balance via Bonus (>0) or Wallet Debit (<0)
+    const pocketDiff = Math.round((Number(pocketBalance) - wallet.pocketBalance) * 100) / 100;
+    if (pocketDiff > 0.01) {
         await DeliveryBonusTransaction.create({
             deliveryPartnerId: deliveryId,
             amount: pocketDiff,
-            reason: 'Admin manual adjustment',
+            reference: 'Admin manual adjustment',
             transactionId: generateBonusTransactionId()
+        });
+    } else if (pocketDiff < -0.01) {
+        const { debitWallet } = await import('../../../../core/payments/wallet.service.js');
+        await debitWallet({
+            entityType: 'deliveryBoy',
+            entityId: String(deliveryId),
+            amount: Math.abs(pocketDiff),
+            description: 'Admin manual pocket balance adjustment',
+            category: 'adjustment',
+            allowNegative: true
         });
     }
 

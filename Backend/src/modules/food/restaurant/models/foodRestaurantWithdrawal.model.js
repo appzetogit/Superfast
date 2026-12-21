@@ -14,10 +14,24 @@ const foodRestaurantWithdrawalSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['pending', 'approved', 'rejected'],
+        enum: ['awaiting_restaurant', 'accepted_by_restaurant', 'pending', 'approved', 'rejected'],
         default: 'pending',
         index: true
     },
+    initiatedBy: {
+        type: String,
+        enum: ['restaurant', 'admin'],
+        default: 'restaurant',
+        index: true
+    },
+    requestedByAdminId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'FoodAdmin',
+        default: null
+    },
+    restaurantAcceptedAt: { type: Date, default: null },
+    restaurantRejectedAt: { type: Date, default: null },
+    restaurantResponseNote: { type: String, default: '' },
     paymentMethod: {
         type: String,
         default: 'bank_transfer'

@@ -301,7 +301,7 @@ export function useOrdersManagement(orders, statusKey, title, { serverSideDates 
       doc.addFileToVFS("NotoSansDevanagari.ttf", NotoSansDevanagariBase64);
       doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "normal");
       doc.addFont("NotoSansDevanagari.ttf", "NotoSansDevanagari", "bold");
-      doc.setFont("NotoSansDevanagari", "normal");
+      doc.setFont("helvetica", "normal");
 
       const pageWidth = doc.internal.pageSize.getWidth()
       const orderId = order.orderId || order.id || order.subscriptionId || "N/A"
@@ -492,7 +492,7 @@ export function useOrdersManagement(orders, statusKey, title, { serverSideDates 
           lineColor: [226, 232, 240],
           lineWidth: 0.25,
           fontStyle: "bold",
-          font: "NotoSansDevanagari",
+          font: "helvetica",
         },
         columnStyles: {
           0: { cellWidth: 45 },
@@ -523,12 +523,12 @@ export function useOrdersManagement(orders, statusKey, title, { serverSideDates 
           textColor: 255,
           fontSize: 9,
           fontStyle: "bold",
-          font: "NotoSansDevanagari",
+          font: "helvetica",
         },
         bodyStyles: {
           fontSize: 9,
           textColor: [30, 41, 59],
-          font: "NotoSansDevanagari",
+          font: "helvetica",
         },
         alternateRowStyles: {
           fillColor: [248, 250, 252],

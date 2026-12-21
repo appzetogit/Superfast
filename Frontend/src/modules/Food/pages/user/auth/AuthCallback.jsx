@@ -48,8 +48,9 @@ export default function AuthCallback() {
           try {
             const user = userStr ? JSON.parse(userStr) : null
 
+            const refreshToken = searchParams.get("refreshToken")
             // Save auth data
-            setAuthData("user", token, user)
+            setAuthData("user", token, user, refreshToken)
 
             // Notify app of auth change
             window.dispatchEvent(new Event("userAuthChanged"))

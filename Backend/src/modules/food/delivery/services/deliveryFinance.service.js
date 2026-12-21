@@ -140,8 +140,8 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
       },
     ]),
     FoodDeliveryWithdrawal.aggregate([
-      { $match: { deliveryPartnerId: partnerId, status: "pending" } },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
+      { $match: { deliveryPartnerId: partnerId } },
+      { $group: { _id: "$status", total: { $sum: "$amount" } } },
     ]),
     getTransactionsByEntity("deliveryBoy", partnerId, { page: 1, limit: 50 }),
     FoodOrder.countDocuments({
@@ -194,14 +194,30 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
     Number(totalDepositedCashAgg?.[0]?.depositedCash) || 0;
   const cashInHand = Math.max(0, grossCashCollected - totalDepositedCash);
 
-  const pendingWithdrawals = Number(pendingWithdrawalsAgg?.[0]?.total) || 0;
+  const roundMoney = (val) => Math.round((Number(val) || 0) * 100) / 100;
+  const withdrawalByStatus = new Map(
+    (pendingWithdrawalsAgg || []).map((row) => [String(row._id || ""), roundMoney(row.total)])
+  );
+  const pendingWithdrawalsOnly = withdrawalByStatus.get("pending") || 0;
+  const awaitingAcceptanceAmount = withdrawalByStatus.get("awaiting_delivery") || 0;
+  const readyToPayAmount = withdrawalByStatus.get("accepted_by_delivery") || 0;
+  const approvedWithdrawalsTotal = withdrawalByStatus.get("approved") || 0;
+  const pendingWithdrawals = roundMoney(
+    pendingWithdrawalsOnly + awaitingAcceptanceAmount + readyToPayAmount
+  );
+
   const totalCashLimit = Number(cashLimitSettings.deliveryCashLimit) || 0;
   const deliveryWithdrawalLimit =
     Number(cashLimitSettings.deliveryWithdrawalLimit) || 100;
 
-  const effectiveWalletBalance =
-    Number(wallet.balance || 0) + missingBonusBalance + missingEarningsBalance;
-  const pocketBalanceRaw = effectiveWalletBalance - pendingWithdrawals;
+  const recordedSettled = Number(wallet.totalSettled || 0);
+  const totalWithdrawn = roundMoney(Math.max(recordedSettled, approvedWithdrawalsTotal));
+  const missingSettledDebit = Math.max(0, approvedWithdrawalsTotal - recordedSettled);
+  const effectiveWalletBalance = roundMoney(
+    Number(wallet.balance || 0) + missingBonusBalance + missingEarningsBalance - missingSettledDebit
+  );
+  const remainingBalance = Math.max(0, effectiveWalletBalance);
+  const pocketBalanceRaw = roundMoney(effectiveWalletBalance - pendingWithdrawals);
   const pocketBalance = Math.max(0, pocketBalanceRaw);
 
   const transactions = transactionsResult.transactions.map((t) => ({
@@ -226,14 +242,20 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
   }));
 
   return {
-    totalBalance: effectiveTotalEarnings + effectiveBonus,
+    totalBalance: roundMoney(effectiveTotalEarnings + effectiveBonus),
     pocketBalance,
     pocketBalanceRaw,
+    remainingBalance,
     cashInHand,
-    totalWithdrawn: wallet.totalSettled || 0,
+    totalWithdrawn,
+    totalPaid: totalWithdrawn,
     pendingWithdrawals,
-    totalEarned: effectiveTotalEarnings,
-    totalBonus: effectiveBonus,
+    pendingWithdrawalsOnly,
+    awaitingAcceptanceAmount,
+    readyToPayAmount,
+    totalEarned: roundMoney(effectiveTotalEarnings),
+    totalBonus: roundMoney(effectiveBonus),
+    totalEarnedCombined: roundMoney(effectiveTotalEarnings + effectiveBonus),
     totalCashLimit,
     availableCashLimit: Math.max(0, totalCashLimit - cashInHand),
     deliveryWithdrawalLimit,

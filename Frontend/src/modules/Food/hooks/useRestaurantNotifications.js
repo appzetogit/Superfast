@@ -3,6 +3,7 @@ import io from 'socket.io-client';
 import { API_BASE_URL } from '@food/api/config';
 import { restaurantAPI } from '@food/api';
 import alertSound from '@food/assets/audio/alert.mp3';
+import { toast } from 'sonner';
 import { dispatchNotificationInboxRefresh } from '@food/hooks/useNotificationInbox';
 const debugLog = (...args) => { }
 const debugWarn = (...args) => { }
@@ -791,6 +792,12 @@ export const useRestaurantNotifications = () => {
     socketRef.current.on('restaurant_notification', (payload) => {
       debugLog('?? Restaurant notification received:', payload);
       dispatchNotificationInboxRefresh();
+      if (typeof window !== 'undefined' && (payload?.type === 'ADMIN_PAYOUT_REQUEST' || payload?.withdrawalId)) {
+        window.dispatchEvent(new CustomEvent('restaurantPayoutRequestsRefresh', { detail: payload }));
+        toast.info(payload?.title || 'Payout Request from Admin', {
+          description: payload?.message || 'Review and accept the payout request in Notifications or Finance.',
+        });
+      }
     });
 
     // Fallback: FCM Push Notification Listener (for when socket is disconnected or in background)

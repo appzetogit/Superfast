@@ -1402,6 +1402,17 @@ export const useDeliveryNotifications = () => {
       }
     });
 
+    socketRef.current.on('delivery_notification', (payload) => {
+      debugLog('💸 Delivery notification received:', payload);
+      dispatchNotificationInboxRefresh();
+      if (typeof window !== 'undefined' && (payload?.type === 'ADMIN_PAYOUT_REQUEST' || payload?.withdrawalId || payload?.type === 'PAYOUT_PAID')) {
+        window.dispatchEvent(new CustomEvent('deliveryPayoutRequestsRefresh', { detail: payload }));
+        toast.info(payload?.title || 'Payout Update', {
+          description: payload?.message || 'Review your payout request in Notifications or Pocket.',
+        });
+      }
+    });
+
     // Auth change/refresh listeners
     const handleAuthChange = () => {
       const newToken = localStorage.getItem('delivery_accessToken') || localStorage.getItem('accessToken');

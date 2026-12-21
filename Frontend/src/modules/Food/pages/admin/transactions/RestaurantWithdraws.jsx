@@ -85,6 +85,12 @@ export default function RestaurantWithdraws() {
     if (status === "Approved") {
       return "bg-green-100 text-green-700"
     }
+    if (status === "Accepted By Restaurant") {
+      return "bg-emerald-100 text-emerald-700"
+    }
+    if (status === "Awaiting Restaurant") {
+      return "bg-amber-100 text-amber-700"
+    }
     if (status === "Pending") {
       return "bg-blue-100 text-blue-700"
     }
@@ -247,8 +253,8 @@ export default function RestaurantWithdraws() {
 
         {/* Tabs */}
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
-          <div className="flex gap-2 border-b border-slate-200">
-            {["All", "Pending", "Approved", "Rejected"].map((tab) => (
+          <div className="flex gap-2 border-b border-slate-200 overflow-x-auto">
+            {["All", "Pending", "Awaiting Restaurant", "Accepted By Restaurant", "Approved", "Rejected"].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
@@ -383,7 +389,7 @@ export default function RestaurantWithdraws() {
                             >
                               <Eye className="w-4 h-4 text-[var(--primary-theme)]" />
                             </button>
-                            {withdraw.status === 'Pending' && (
+                            {(withdraw.status === 'Pending' || withdraw.status === 'Accepted By Restaurant') && (
                               <>
                                 <button
                                   onClick={() => handleApprove(withdraw.id)}

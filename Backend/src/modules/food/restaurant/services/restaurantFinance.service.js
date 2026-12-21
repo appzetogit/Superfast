@@ -122,12 +122,15 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
         restaurantId: rid,
         status: { $in: ['captured', 'authorized'] },
         'settlement.isRestaurantSettled': { $ne: true }
-    }).select('amounts.restaurantShare').lean();
+    }).select('amounts.restaurantShare amounts.restaurantCommission amounts.totalCustomerPaid').lean();
 
     const globalEstimatedPayout = allUnsettledTransactions.reduce(
         (sum, tx) => sum + (Number(tx.amounts?.restaurantShare) || 0),
         0
     );
+
+    const allTimeCommission = allUnsettledTransactions.reduce((sum, tx) => sum + (Number(tx.amounts?.restaurantCommission) || 0), 0);
+    const allTimeGross = allUnsettledTransactions.reduce((sum, tx) => sum + (Number(tx.amounts?.totalCustomerPaid) || 0), 0);
 
     // Deduct pending, approved, and processed withdrawals from available balance.
     const allWithdrawalsAgg = await FoodRestaurantWithdrawal.aggregate([
@@ -135,7 +138,10 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
             $match: {
                 restaurantId: rid,
                 $expr: {
-                    $in: [{ $toLower: { $trim: { input: '$status' } } }, ['pending', 'approved', 'processed']]
+                    $in: [
+                        { $toLower: { $trim: { input: '$status' } } },
+                        ['pending', 'approved', 'processed', 'awaiting_restaurant', 'accepted_by_restaurant']
+                    ]
                 }
             }
         },
@@ -146,7 +152,7 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
     let totalProcessedWithdrawals = 0;
 
     for (const agg of allWithdrawalsAgg) {
-        if (agg._id === 'pending') {
+        if (['pending', 'awaiting_restaurant', 'accepted_by_restaurant'].includes(agg._id)) {
             totalPendingWithdrawals += agg.total;
         } else if (agg._id === 'approved' || agg._id === 'processed') {
             totalProcessedWithdrawals += agg.total;
@@ -161,10 +167,13 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
         start: { ...nowWindow.startMeta },
         end: { ...nowWindow.endMeta },
         totalEarnings: currentCycleEstimatedPayout, // We still show current cycle earnings label
+        totalEarned: Math.round(globalEstimatedPayout * 100) / 100,
+        totalPaid: Math.round(totalProcessedWithdrawals * 100) / 100,
         totalWithdrawn: totalDeductions,
         estimatedPayout: availableBalance, // This is what UI shows as "Estimated Payout" (Available Balance)
         availableBalanceRaw, // unclamped; negative means withdrawals exceed earnings (used by race guard)
         totalOrders: currentCycleOrders.length,
+        allTimeOrdersCount: allUnsettledTransactions.length,
         payoutDate: null,
         orders: currentCycleOrders
     };
@@ -178,15 +187,16 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
     };
 
     // Past cycles: build from provided startDate/endDate query.
-    const startDate = parseISODateParam(query.startDate);
-    const endDate = parseISODateParamEnd(query.endDate);
+    const isAllRange = String(query.startDate || '').trim().toLowerCase() === 'all';
+    const startDate = isAllRange ? null : parseISODateParam(query.startDate);
+    const endDate = isAllRange ? null : parseISODateParamEnd(query.endDate);
 
     let pastCyclesResult = { orders: [], totalOrders: 0 };
-    if (startDate && endDate) {
+    if (isAllRange || (startDate && endDate)) {
         const pastTransactions = await FoodTransaction.find({
             restaurantId: rid,
             status: { $in: ['captured', 'authorized'] },
-            createdAt: { $gte: startDate, $lte: endDate }
+            ...(startDate && endDate ? { createdAt: { $gte: startDate, $lte: endDate } } : {})
         })
             .populate('orderId', 'orderId createdAt items pricing deliveryState orderStatus')
             .sort({ createdAt: -1 })
@@ -229,6 +239,12 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
             address
         },
         currentCycle,
+        allTimeSummary: {
+            count: allUnsettledTransactions.length,
+            earnings: Math.round(globalEstimatedPayout * 100) / 100,
+            commission: Math.round(allTimeCommission * 100) / 100,
+            gross: Math.round(allTimeGross * 100) / 100
+        },
         invoiceSummary,
         pastCycles: pastCyclesResult
     };

@@ -1,7 +1,16 @@
 import React from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useProfile } from "@food/context/ProfileContext";
-import { clearModuleAuth, isProfileNameComplete } from "@food/utils/auth";
+import { clearModuleAuth, isModuleAuthenticated, isProfileNameComplete } from "@food/utils/auth";
+
+function readCachedUserProfile() {
+  try {
+    const raw = localStorage.getItem("user_user") || localStorage.getItem("user") || localStorage.getItem("userProfile");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * OnboardingGuard checks if preferences have been set and profile name is complete.
@@ -11,8 +20,9 @@ export default function OnboardingGuard({ children, mode }) {
   const { userProfile, loading } = useProfile();
   const location = useLocation();
 
-  // Retrieve token status from localStorage synchronously
-  const isAuthenticated = localStorage.getItem("user_authenticated") === "true";
+  // Retrieve token status from localStorage synchronously (supports valid refresh token)
+  const hasFlag = localStorage.getItem("user_authenticated") === "true";
+  const hasValidSession = hasFlag && isModuleAuthenticated("user");
 
   // Allow already-onboarded users to revisit preferences via ?edit=true
   const isEditMode = new URLSearchParams(location.search).get("edit") === "true";
@@ -25,25 +35,28 @@ export default function OnboardingGuard({ children, mode }) {
     );
   }
 
-  // Check token & profile completion
-  const isNameComplete = isProfileNameComplete(userProfile);
+  const effectiveProfile = userProfile || readCachedUserProfile();
 
-  if (!isAuthenticated || !isNameComplete) {
-    if (isAuthenticated && !isNameComplete) {
-      clearModuleAuth("user");
-    }
+  if (!hasValidSession) {
     return <Navigate to="/user/auth/login" state={{ from: location.pathname }} replace />;
   }
 
-  // Check preferences status from reactive userProfile
-  const profileId = userProfile?._id || userProfile?.id;
+  // Only clear auth & redirect if a profile was actually loaded and its name is genuinely incomplete.
+  // Never wipe a valid session just because /me failed transiently (network/timeout/429).
+  if (effectiveProfile && !isProfileNameComplete(effectiveProfile)) {
+    clearModuleAuth("user");
+    return <Navigate to="/user/auth/login" state={{ from: location.pathname }} replace />;
+  }
+
+  // Check preferences status from reactive userProfile (or cached profile)
+  const profileId = effectiveProfile?._id || effectiveProfile?.id;
   let skippedLocally = false;
   try {
     skippedLocally = Boolean(profileId) && localStorage.getItem(`prefs_skipped:${profileId}`) === "true";
   } catch (e) { }
-  const hasSetPrefs = userProfile?.hasSetPreferences === true || skippedLocally;
+  const hasSetPrefs = effectiveProfile?.hasSetPreferences === true || skippedLocally;
 
-  if (mode === "requirePreferences" && !hasSetPrefs) {
+  if (mode === "requirePreferences" && effectiveProfile && !hasSetPrefs) {
     // User hasn't finished onboarding: send them to preferences
     return <Navigate to="/food/user/preferences" replace />;
   }

@@ -30,7 +30,15 @@ const DISBURSEMENT_STATUS = {
     cancelled: 'rejected',
     rejected: 'rejected'
 };
-const DISBURSEMENT_LABEL = { pending: 'Pending', approved: 'Completed', rejected: 'Canceled' };
+const DISBURSEMENT_LABEL = {
+    awaiting_restaurant: 'Awaiting Restaurant',
+    accepted_by_restaurant: 'Accepted (Ready to Pay)',
+    awaiting_delivery: 'Awaiting Delivery Partner',
+    accepted_by_delivery: 'Accepted (Ready to Pay)',
+    pending: 'Pending',
+    approved: 'Completed',
+    rejected: 'Canceled'
+};
 
 export async function getDisbursementReport(query = {}) {
     const isDeliveryman = String(query.party || '').toLowerCase() === 'deliveryman';

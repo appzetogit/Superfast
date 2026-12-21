@@ -221,15 +221,33 @@ export const getWalletController = async (req, res, next) => {
                 .limit(limit)
                 .lean();
 
+                const formatWithdrawalStatusLabel = (status) => {
+                    const s = String(status || '').toLowerCase();
+                    if (s === 'approved') return 'Completed';
+                    if (s === 'awaiting_delivery') return 'Awaiting Acceptance';
+                    if (s === 'accepted_by_delivery') return 'Accepted - Ready to Pay';
+                    if (s === 'pending') return 'Pending';
+                    return 'Rejected';
+                };
+
                 wallet.transactions = withdrawals.map(w => ({
                     id: w._id,
                     _id: w._id,
                     type: w.status === 'denied' || w.status === 'rejected' ? 'rejection' : 'withdrawal',
                     amount: w.amount || 0,
-                    status: w.status === 'pending' ? 'Pending' : (w.status === 'approved' ? 'Completed' : 'Rejected'),
+                    status: formatWithdrawalStatusLabel(w.status),
+                    rawStatus: String(w.status || '').toLowerCase(),
+                    initiatedBy: w.initiatedBy || 'delivery',
+                    adminNote: w.adminNote || '',
+                    rejectionReason: w.rejectionReason || '',
+                    failureReason: w.rejectionReason || null,
+                    transactionId: w.transactionId || '',
+                    processedAt: w.processedAt || null,
                     date: w.createdAt,
                     createdAt: w.createdAt,
-                    description: `Withdrawal Request - ${w.paymentMethod}`
+                    description: w.initiatedBy === 'admin'
+                        ? `Admin Payout Request${w.adminNote ? ` - ${w.adminNote}` : ''}`
+                        : `Withdrawal Request - ${w.paymentMethod || 'bank_transfer'}`
                 }));
             } else if (requestedTypeRaw === 'deduction') {
                 // Return both deposits and withdrawals for deduction statement
@@ -240,7 +258,7 @@ export const getWalletController = async (req, res, next) => {
 
                 const txs = [
                    ...deposits.map(d => ({ id: d._id, _id: d._id, type: 'deposit', amount: d.amount, status: d.status, createdAt: d.createdAt, description: 'Limit settlement' })),
-                   ...withdrawals.map(w => ({ id: w._id, _id: w._id, type: 'withdrawal', amount: w.amount, status: w.status, createdAt: w.createdAt, description: `Withdrawal - ${w.paymentMethod}` }))
+                   ...withdrawals.map(w => ({ id: w._id, _id: w._id, type: 'withdrawal', amount: w.amount, status: w.status, rawStatus: w.status, initiatedBy: w.initiatedBy || 'delivery', createdAt: w.createdAt, description: w.initiatedBy === 'admin' ? 'Admin Payout Request' : `Withdrawal - ${w.paymentMethod}` }))
                 ].sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, limit);
 
                 wallet.transactions = txs;
@@ -413,6 +431,110 @@ export const getTodayTargetProgressController = async (req, res, next) => {
         const { getDriverTargetProgress } = await import('../services/deliveryTarget.service.js');
         const progress = await getDriverTargetProgress(deliveryPartnerId);
         return sendResponse(res, 200, 'Target progress fetched successfully', { targetProgress: progress });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const respondToAdminDeliveryPayoutRequestController = async (req, res, next) => {
+    try {
+        const deliveryPartnerId = req.user?.userId;
+        const { id } = req.params;
+        const actionRaw = String(req.body?.action || '').trim().toLowerCase();
+        const note = String(req.body?.note || '').trim();
+
+        if (!id || !mongoose.Types.ObjectId.isValid(String(id))) {
+            return res.status(400).json({ success: false, message: 'Invalid payout request ID' });
+        }
+        if (!['accept', 'reject'].includes(actionRaw)) {
+            return res.status(400).json({ success: false, message: 'Action must be accept or reject' });
+        }
+
+        const { FoodDeliveryWithdrawal } = await import('../models/foodDeliveryWithdrawal.model.js');
+        const { FoodDeliveryPartner } = await import('../models/deliveryPartner.model.js');
+        const { FoodNotification } = await import('../../../../core/notifications/models/notification.model.js');
+        const { notifyAdminEvent } = await import('../../../../core/notifications/adminAlert.service.js');
+
+        const isAccept = actionRaw === 'accept';
+        const nextStatus = isAccept ? 'accepted_by_delivery' : 'rejected';
+
+        const updated = await FoodDeliveryWithdrawal.findOneAndUpdate(
+            {
+                _id: id,
+                deliveryPartnerId: new mongoose.Types.ObjectId(String(deliveryPartnerId)),
+                initiatedBy: 'admin',
+                status: 'awaiting_delivery'
+            },
+            {
+                $set: {
+                    status: nextStatus,
+                    deliveryResponseNote: note,
+                    ...(isAccept
+                        ? { deliveryAcceptedAt: new Date() }
+                        : { deliveryRejectedAt: new Date(), rejectionReason: note || 'Declined by delivery partner', processedAt: new Date() })
+                }
+            },
+            { new: true }
+        ).lean();
+
+        if (!updated) {
+            const existing = await FoodDeliveryWithdrawal.findOne({
+                _id: id,
+                deliveryPartnerId: new mongoose.Types.ObjectId(String(deliveryPartnerId))
+            }).select('status initiatedBy').lean();
+            if (!existing) {
+                return res.status(404).json({ success: false, message: 'Payout request not found' });
+            }
+            if (existing.initiatedBy !== 'admin') {
+                return res.status(400).json({ success: false, message: 'Only admin-initiated payout requests can be accepted or declined here' });
+            }
+            return res.status(409).json({
+                success: false,
+                message: `Payout request has already been processed (current status: ${existing.status})`
+            });
+        }
+
+        await FoodNotification.updateMany(
+            {
+                ownerType: 'DELIVERY_PARTNER',
+                ownerId: new mongoose.Types.ObjectId(String(deliveryPartnerId)),
+                'metadata.withdrawalId': String(id)
+            },
+            { $set: { 'metadata.status': nextStatus } }
+        ).catch(() => {});
+
+        try {
+            const partner = await FoodDeliveryPartner.findById(deliveryPartnerId).select('name phone').lean();
+            const partnerName = partner?.name || 'Delivery Partner';
+            void notifyAdminEvent({
+                type: isAccept ? 'delivery_payout_accepted' : 'delivery_payout_rejected',
+                title: isAccept ? '✅ Delivery Partner Accepted Payout' : '❌ Delivery Partner Declined Payout',
+                message: isAccept
+                    ? `${partnerName} accepted payout request of ₹${updated.amount}. You can now complete the payment.`
+                    : `${partnerName} declined payout request of ₹${updated.amount}${note ? `: ${note}` : '.'}`,
+                link: '/admin/food/delivery-payouts',
+                entityId: String(updated._id),
+                metadata: {
+                    name: partnerName,
+                    phone: partner?.phone || '',
+                    amount: updated.amount,
+                    status: nextStatus
+                }
+            });
+        } catch (notifyErr) {
+            console.error('Admin notify failed (delivery payout response):', notifyErr?.message || notifyErr);
+        }
+
+        const wallet = await getDeliveryPartnerWalletEnhanced(deliveryPartnerId).catch(() => null);
+
+        return sendResponse(
+            res,
+            200,
+            isAccept
+                ? 'Payout request accepted! Admin can now complete your payment.'
+                : 'Payout request declined.',
+            { withdrawal: updated, wallet }
+        );
     } catch (error) {
         next(error);
     }

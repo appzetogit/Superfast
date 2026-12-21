@@ -403,7 +403,11 @@ export async function autoPayWithdrawal(kind, withdrawalId) {
     if (!isAutoPayoutEnabled()) return { paid: false, skipped: 'auto_payout_disabled' };
     const cfg = cfgOf(kind);
 
-    const pending = await cfg.Withdrawal.findOne({ _id: withdrawalId, status: 'pending' }).lean();
+    const allowedStatuses =
+        kind === 'restaurant'
+            ? ['pending', 'accepted_by_restaurant']
+            : ['pending', 'accepted_by_delivery'];
+    const pending = await cfg.Withdrawal.findOne({ _id: withdrawalId, status: { $in: allowedStatuses } }).lean();
     if (!pending) return { paid: false, skipped: 'not_pending' };
 
     const ownerId = pending[cfg.ownerField];
@@ -415,7 +419,7 @@ export async function autoPayWithdrawal(kind, withdrawalId) {
 
     // 1) atomic claim: only one caller ever gets to pay this withdrawal
     const claimed = await cfg.Withdrawal.findOneAndUpdate(
-        { _id: withdrawalId, status: 'pending' },
+        { _id: withdrawalId, status: { $in: allowedStatuses } },
         { $set: { status: 'approved', processedAt: new Date(), adminNote: 'Auto payout (Razorpay X)', payoutStatus: 'initiating' } },
         { new: true }
     ).lean();
@@ -428,7 +432,7 @@ export async function autoPayWithdrawal(kind, withdrawalId) {
         } catch (err) {
             await cfg.Withdrawal.updateOne(
                 { _id: withdrawalId },
-                { $set: { status: 'pending', payoutStatus: null }, $unset: { processedAt: '', adminNote: '' } }
+                { $set: { status: pending.status || 'pending', payoutStatus: null }, $unset: { processedAt: '', adminNote: '' } }
             );
             logger.error(`[AutoPayout] wallet debit failed for ${withdrawalId}: ${err.message}`);
             return { paid: false, error: err.message };

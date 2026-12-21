@@ -1600,6 +1600,47 @@ export async function updateWithdrawalStatus(req, res, next) {
     }
 }
 
+export async function getRestaurantPayoutBalances(req, res, next) {
+    try {
+        const data = await adminService.getRestaurantPayoutBalances(req.query || {});
+        res.status(200).json({ success: true, message: 'Restaurant payout balances fetched successfully', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function createAdminRestaurantPayoutRequest(req, res, next) {
+    try {
+        const data = await adminService.createAdminRestaurantPayoutRequest({
+            ...(req.body || {}),
+            adminId: req.user?.userId
+        });
+        res.status(201).json({ success: true, message: 'Payout request sent to restaurant', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function payAcceptedAdminPayoutRequest(req, res, next) {
+    try {
+        const { id } = req.params;
+        const data = await adminService.payAcceptedAdminPayoutRequest(id, req.body || {});
+        res.status(200).json({ success: true, message: 'Restaurant payout marked as paid', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function cancelAdminPayoutRequest(req, res, next) {
+    try {
+        const { id } = req.params;
+        const data = await adminService.cancelAdminPayoutRequest(id, req.body || {});
+        res.status(200).json({ success: true, message: 'Payout request cancelled', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
 export async function getDeliveryWithdrawals(req, res, next) {
     try {
         const data = await adminService.getDeliveryWithdrawals(req.query || {});
@@ -1614,6 +1655,47 @@ export async function updateDeliveryWithdrawalStatus(req, res, next) {
         const { id } = req.params;
         const data = await adminService.updateDeliveryWithdrawalStatus(id, req.body || {});
         res.status(200).json({ success: true, message: 'Delivery withdrawal status updated successfully', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function getDeliveryPayoutBalances(req, res, next) {
+    try {
+        const data = await adminService.getDeliveryPayoutBalances(req.query || {});
+        res.status(200).json({ success: true, message: 'Delivery payout balances fetched successfully', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function createAdminDeliveryPayoutRequest(req, res, next) {
+    try {
+        const data = await adminService.createAdminDeliveryPayoutRequest({
+            ...(req.body || {}),
+            adminId: req.user?.userId
+        });
+        res.status(201).json({ success: true, message: 'Payout request sent to delivery partner', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function payAcceptedAdminDeliveryPayoutRequest(req, res, next) {
+    try {
+        const { id } = req.params;
+        const data = await adminService.payAcceptedAdminDeliveryPayoutRequest(id, req.body || {});
+        res.status(200).json({ success: true, message: 'Delivery payout marked as paid', data });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function cancelAdminDeliveryPayoutRequest(req, res, next) {
+    try {
+        const { id } = req.params;
+        const data = await adminService.cancelAdminDeliveryPayoutRequest(id, req.body || {});
+        res.status(200).json({ success: true, message: 'Delivery payout request cancelled', data });
     } catch (error) {
         next(error);
     }

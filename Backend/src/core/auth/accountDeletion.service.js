@@ -97,7 +97,7 @@ async function findBlockers(role, account, { acceptWalletForfeit } = {}) {
     if (role === 'restaurant') {
         const active = await FoodOrder.countDocuments({ restaurantId: id, orderStatus: { $nin: ACTIVE_ORDER_EXCLUDE } });
         if (active > 0) blockers.push('You have orders in progress. Please complete them first.');
-        const pending = await FoodRestaurantWithdrawal.countDocuments({ restaurantId: id, status: 'pending' });
+        const pending = await FoodRestaurantWithdrawal.countDocuments({ restaurantId: id, status: { $in: ['pending', 'awaiting_restaurant', 'accepted_by_restaurant'] } });
         if (pending > 0) blockers.push('You have a pending withdrawal. Please wait until it is processed.');
         const finance = await getRestaurantFinance(String(id)).catch(() => null);
         const balance = Number(finance?.currentCycle?.estimatedPayout) || 0;
@@ -107,7 +107,7 @@ async function findBlockers(role, account, { acceptWalletForfeit } = {}) {
     if (role === 'delivery') {
         const active = await FoodOrder.countDocuments({ 'dispatch.deliveryPartnerId': id, orderStatus: { $nin: ACTIVE_ORDER_EXCLUDE } });
         if (active > 0) blockers.push('You have a delivery in progress. Please complete it first.');
-        const pending = await FoodDeliveryWithdrawal.countDocuments({ deliveryPartnerId: id, status: 'pending' });
+        const pending = await FoodDeliveryWithdrawal.countDocuments({ deliveryPartnerId: id, status: { $in: ['pending', 'awaiting_delivery', 'accepted_by_delivery'] } });
         if (pending > 0) blockers.push('You have a pending withdrawal. Please wait until it is processed.');
         const wallet = await getDeliveryPartnerWalletEnhanced(String(id)).catch(() => null);
         if (wallet?.cashInHand > 0) blockers.push(`You are holding ₹${wallet.cashInHand.toFixed(2)} of collected cash. Please deposit it first.`);

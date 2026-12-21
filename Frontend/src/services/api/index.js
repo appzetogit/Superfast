@@ -368,6 +368,42 @@ export const adminAPI = {
   getWithdrawalRequests: (params) => adminAPI.getWithdrawals(params),
   approveWithdrawalRequest: (id) => adminAPI.updateWithdrawalStatus(id, { status: "approved" }),
   rejectWithdrawalRequest: (id, reason) => adminAPI.updateWithdrawalStatus(id, { status: "rejected", rejectionReason: reason }),
+  /** Restaurant pending balance & admin-initiated payout requests. */
+  getRestaurantPayouts: (params = {}) =>
+    apiClient.get("/food/admin/restaurant-payouts", {
+      params,
+      contextModule: "admin",
+    }),
+  sendRestaurantPayoutRequest: (body = {}) =>
+    apiClient.post("/food/admin/restaurant-payouts/request", body, {
+      contextModule: "admin",
+    }),
+  payRestaurantPayoutRequest: (id, body = {}) =>
+    apiClient.post(`/food/admin/restaurant-payouts/${String(id)}/pay`, body, {
+      contextModule: "admin",
+    }),
+  cancelRestaurantPayoutRequest: (id, reason = "") =>
+    apiClient.patch(`/food/admin/restaurant-payouts/${String(id)}/cancel`, { reason }, {
+      contextModule: "admin",
+    }),
+  /** Delivery partner pending balance & admin-initiated payout requests. */
+  getDeliveryPayouts: (params = {}) =>
+    apiClient.get("/food/admin/delivery-payouts", {
+      params,
+      contextModule: "admin",
+    }),
+  sendDeliveryPayoutRequest: (body = {}) =>
+    apiClient.post("/food/admin/delivery-payouts/request", body, {
+      contextModule: "admin",
+    }),
+  payDeliveryPayoutRequest: (id, body = {}) =>
+    apiClient.post(`/food/admin/delivery-payouts/${String(id)}/pay`, body, {
+      contextModule: "admin",
+    }),
+  cancelDeliveryPayoutRequest: (id, reason = "") =>
+    apiClient.patch(`/food/admin/delivery-payouts/${String(id)}/cancel`, { reason }, {
+      contextModule: "admin",
+    }),
   /** Delivery boy wallets (stub until backend implements - returns empty so list still loads) */
   getDeliveryBoyWallets: (params) =>
     apiClient.get("/food/admin/delivery/wallets", {
@@ -1114,6 +1150,11 @@ export const restaurantAPI = {
   /** List withdrawal history for current restaurant. */
   getWithdrawalHistory: () =>
     apiClient.get("/food/restaurant/withdrawals", {
+      contextModule: "restaurant"
+    }),
+  /** Respond (accept/reject) to an admin-initiated payout request. */
+  respondToPayoutRequest: (id, action, note = "") =>
+    apiClient.post(`/food/restaurant/withdrawals/${String(id)}/respond`, { action, note }, {
       contextModule: "restaurant"
     }),
   /** Update restaurant profile fields (name/cuisines/location/menuImages). */
@@ -2245,6 +2286,13 @@ export const deliveryAPI = {
     apiClient.post("/food/delivery/wallet/withdraw", body ?? {}, {
       contextModule: "delivery"
     }),
+  /** Accept or reject an admin-initiated delivery payout request. */
+  respondToPayoutRequest: (id, action, note = "") =>
+    apiClient.post(
+      `/food/delivery/withdrawals/${String(id)}/respond`,
+      { action, note },
+      { contextModule: "delivery" },
+    ),
   /** Payout account (bank/UPI) verification: get status / save+verify / confirm / clear. */
   getPayoutAccount: () =>
     apiClient.get("/food/delivery/payout-account", { contextModule: "delivery" }),

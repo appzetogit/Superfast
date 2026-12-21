@@ -16,6 +16,7 @@ const normalizeInboxItems = (rows = []) => {
         read: Boolean(item?.isRead),
         createdAt: item?.createdAt || item?.updatedAt || new Date().toISOString(),
         category: String(item?.category || "broadcast"),
+        metadata: item?.metadata && typeof item.metadata === "object" ? item.metadata : {},
       });
     }
   });
@@ -147,3 +148,5 @@ export default function useNotificationInbox(module, options = {}) {
     [dismiss, dismissAll, fetchInbox, items, loading, markAsRead, unreadCount]
   );
 }
+
+

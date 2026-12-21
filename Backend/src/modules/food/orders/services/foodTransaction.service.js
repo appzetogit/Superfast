@@ -120,7 +120,10 @@ export async function getRiderEarning(distanceKm, customerDeliveryFee = 0) {
     if (matchedRule) {
       const basePayout = Number(matchedRule.basePayout || 0);
       const perKmRate = Number(matchedRule.commissionPerKm || 0);
-      const earning = basePayout + (safeDist * perKmRate);
+      const min = Number(matchedRule.minDistance || 0);
+      // Match Admin DeliveryBoyCommission slab formula: 0-x bills full distance; higher slabs bill extra km beyond minDistance.
+      const kmForRate = min === 0 ? safeDist : Math.max(0, safeDist - min);
+      const earning = basePayout + (kmForRate * perKmRate);
       return Math.round(earning * 100) / 100;
     }
   }
