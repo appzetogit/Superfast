@@ -380,30 +380,30 @@ export default function RestaurantOTP() {
           <div className="text-center mb-5">
             <div className="flex items-center justify-center gap-3 mb-1.5">
                <div className="relative w-5 h-5">
-                 <div className="absolute top-1 right-0 w-2.5 h-0.5 bg-[#49AB14] transform rotate-45" />
-                 <div className="absolute top-2.5 right-0 w-3 h-0.5 bg-[#49AB14]" />
-                 <div className="absolute top-4 right-0 w-2.5 h-0.5 bg-[#49AB14] transform -rotate-45" />
+                 <div className="absolute top-1 right-0 w-2.5 h-0.5 bg-[#E02A1F] transform rotate-45" />
+                 <div className="absolute top-2.5 right-0 w-3 h-0.5 bg-[#E02A1F]" />
+                 <div className="absolute top-4 right-0 w-2.5 h-0.5 bg-[#E02A1F] transform -rotate-45" />
                </div>
                <h2 className="text-2xl font-black text-[#1c1c1c]">Verify OTP</h2>
                <div className="relative w-5 h-5">
-                 <div className="absolute top-1 left-0 w-2.5 h-0.5 bg-[#49AB14] transform -rotate-45" />
-                 <div className="absolute top-2.5 left-0 w-3 h-0.5 bg-[#49AB14]" />
-                 <div className="absolute top-4 left-0 w-2.5 h-0.5 bg-[#49AB14] transform rotate-45" />
+                 <div className="absolute top-1 left-0 w-2.5 h-0.5 bg-[#E02A1F] transform -rotate-45" />
+                 <div className="absolute top-2.5 left-0 w-3 h-0.5 bg-[#E02A1F]" />
+                 <div className="absolute top-4 left-0 w-2.5 h-0.5 bg-[#E02A1F] transform rotate-45" />
                </div>
             </div>
             <p className="text-sm text-gray-500 font-medium flex items-center justify-center gap-1.5 flex-wrap">
-              <span>Sent to <span className="text-[#49AB14] font-bold">{contactInfo}</span></span>
+              <span>Sent to <span className="text-[#E02A1F] font-bold">{contactInfo}</span></span>
               <button
                 type="button"
                 onClick={() => navigate("/food/restaurant/login")}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#49AB14] hover:underline bg-[#49AB14]/10 px-2 py-0.5 rounded-full transition-all"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#E02A1F] hover:underline bg-[#E02A1F]/10 px-2 py-0.5 rounded-full transition-all"
                 title="Edit phone number"
               >
                 <Pencil className="w-3 h-3" />
                 <span>Edit</span>
               </button>
             </p>
-            <div className="h-1 w-8 bg-[#49AB14] mx-auto mt-2 rounded-full" />
+            <div className="h-1 w-8 bg-[#E02A1F] mx-auto mt-2 rounded-full" />
           </div>
 
           <div className="space-y-6">
@@ -426,7 +426,7 @@ export default function RestaurantOTP() {
                     error 
                       ? "border-red-500 bg-red-50" 
                       : focusedIndex === index 
-                        ? "border-[#49AB14] ring-1 ring-[#49AB14] shadow-md bg-white" 
+                        ? "border-[#E02A1F] ring-1 ring-[#E02A1F] shadow-md bg-white" 
                         : "border-gray-200"
                   }`}
                 />
@@ -445,7 +445,7 @@ export default function RestaurantOTP() {
                 disabled={isLoading || !isOtpComplete}
                 className={`w-full py-3 rounded-xl font-bold text-base transition-all flex items-center justify-center gap-2 ${
                   isOtpComplete && !isLoading
-                    ? "bg-[#49AB14] hover:bg-[#3d8f11] text-white shadow-lg shadow-[#49AB14]/30 active:scale-[0.98]"
+                    ? "bg-[#E02A1F] hover:bg-[#C41E18] text-white shadow-lg shadow-[#E02A1F]/30 active:scale-[0.98]"
                     : "bg-gray-100 cursor-not-allowed opacity-50 text-gray-400 shadow-none"
                 }`}
               >
@@ -462,14 +462,14 @@ export default function RestaurantOTP() {
               <div className="flex flex-col items-center gap-4 pt-1">
                 {resendTimer > 0 ? (
                   <div className="flex items-center gap-2 text-slate-400 text-xs font-semibold tracking-wider uppercase">
-                    <Timer className="w-4 h-4 text-[#49AB14]" />
+                    <Timer className="w-4 h-4 text-[#E02A1F]" />
                     Resend in <span className="font-bold text-gray-900">{resendTimer}s</span>
                   </div>
                 ) : (
                   <button
                     onClick={handleResend}
                     disabled={isLoading}
-                    className="flex items-center gap-2 text-[#49AB14] font-bold text-xs tracking-wider uppercase hover:underline"
+                    className="flex items-center gap-2 text-[#E02A1F] font-bold text-xs tracking-wider uppercase hover:underline"
                   >
                     <RefreshCw className="w-4 h-4" />
                     Resend Code

@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { deliveryAPI } from "@food/api";
 import { requireLocation } from "../utils/requireLocation";
 import { useCompanyName } from "@food/hooks/useCompanyName";
-import { getCachedSettings, loadBusinessSettings } from "@common/utils/businessSettings";
+import { getCachedSettings, loadBusinessSettings, getDynamicLogoUrl } from "@common/utils/businessSettings";
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
@@ -62,28 +62,18 @@ function BottomPopup({
 export default function FeedNavbar({ className = "" }) {
   const companyName = useCompanyName()
   const navigate = useNavigate();
-  const [logoUrl, setLogoUrl] = useState(null)
+  const [logoUrl, setLogoUrl] = useState(() => getDynamicLogoUrl(getCachedSettings(), 'delivery'))
 
-  // Load logo for branding
+  // Load logo for branding (delivery portal logo, with the built-in blue logo as default)
   useEffect(() => {
     const loadLogo = async () => {
-      const cached = getCachedSettings()
-      if (cached?.logo?.url) {
-        setLogoUrl(cached.logo.url)
-      } else {
-        const settings = await loadBusinessSettings()
-        if (settings?.logo?.url) {
-          setLogoUrl(settings.logo.url)
-        }
-      }
+      const settings = getCachedSettings() || (await loadBusinessSettings())
+      setLogoUrl(getDynamicLogoUrl(settings, 'delivery'))
     }
     loadLogo()
 
     const handleSettingsUpdate = () => {
-      const cached = getCachedSettings()
-      if (cached?.logo?.url) {
-        setLogoUrl(cached.logo.url)
-      }
+      setLogoUrl(getDynamicLogoUrl(getCachedSettings(), 'delivery'))
     }
     window.addEventListener('businessSettingsUpdated', handleSettingsUpdate)
     return () => window.removeEventListener('businessSettingsUpdated', handleSettingsUpdate)

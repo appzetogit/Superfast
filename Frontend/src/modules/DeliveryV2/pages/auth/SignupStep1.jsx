@@ -511,7 +511,7 @@ export default function SignupStep1() {
               value={formData.name}
               onChange={handleChange}
               inputMode="text"
-              className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 ${errors.name ? "border-red-500" : "border-gray-300"
+              className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.name ? "border-red-500" : "border-gray-300"
                 }`}
               placeholder="Enter your full name"
             />
@@ -533,13 +533,13 @@ export default function SignupStep1() {
                 autoCorrect="off"
                 autoComplete="email"
                 inputMode="email"
-                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 ${errors.email ? "border-red-500" : emailChecking ? "border-yellow-400" : (formData.email && formData.email.includes('@') && !errors.email ? "border-green-500" : "border-gray-300")}`}
+                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.email ? "border-red-500" : emailChecking ? "border-yellow-400" : (formData.email && formData.email.includes('@') && !errors.email ? "border-blue-500" : "border-gray-300")}`}
                 placeholder="Enter your email"
               />
               <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
                 {emailChecking && <svg className="w-4 h-4 text-yellow-500 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>}
                 {!emailChecking && errors.email && <svg className="w-4 h-4 text-red-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/></svg>}
-                {!emailChecking && !errors.email && formData.email && formData.email.includes('@') && <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
+                {!emailChecking && !errors.email && formData.email && formData.email.includes('@') && <svg className="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
               </div>
             </div>
             {emailChecking && <p className="text-yellow-600 text-xs mt-1">Checking availability...</p>}
@@ -556,7 +556,7 @@ export default function SignupStep1() {
               value={formData.address}
               onChange={handleChange}
               rows={3}
-              className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 ${errors.address ? "border-red-500" : "border-gray-300"
+              className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.address ? "border-red-500" : "border-gray-300"
                 }`}
               placeholder="Enter your address"
             />
@@ -580,10 +580,10 @@ export default function SignupStep1() {
                     ...base,
                     padding: '3px 2px',
                     borderRadius: '0.5rem',
-                    borderColor: errors.state ? '#ef4444' : state.isFocused ? '#22c55e' : '#d1d5db',
+                    borderColor: errors.state ? '#ef4444' : state.isFocused ? '#3B82F6' : '#d1d5db',
                     boxShadow: state.isFocused ? '0 0 0 2px rgba(34, 197, 94, 0.5)' : 'none',
                     '&:hover': {
-                      borderColor: state.isFocused ? '#22c55e' : '#9ca3af'
+                      borderColor: state.isFocused ? '#3B82F6' : '#9ca3af'
                     }
                   })
                 }}
@@ -606,10 +606,10 @@ export default function SignupStep1() {
                     ...base,
                     padding: '3px 2px',
                     borderRadius: '0.5rem',
-                    borderColor: errors.city ? '#ef4444' : state.isFocused ? '#22c55e' : '#d1d5db',
+                    borderColor: errors.city ? '#ef4444' : state.isFocused ? '#3B82F6' : '#d1d5db',
                     boxShadow: state.isFocused ? '0 0 0 2px rgba(34, 197, 94, 0.5)' : 'none',
                     '&:hover': {
-                      borderColor: state.isFocused ? '#22c55e' : '#9ca3af'
+                      borderColor: state.isFocused ? '#3B82F6' : '#9ca3af'
                     }
                   })
                 }}
@@ -627,7 +627,7 @@ export default function SignupStep1() {
               name="vehicleType"
               value={formData.vehicleType}
               onChange={handleChange}
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="bike">Bike</option>
               <option value="scooter">Scooter</option>
@@ -646,7 +646,7 @@ export default function SignupStep1() {
               name="vehicleName"
               value={formData.vehicleName}
               onChange={handleChange}
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="e.g., Honda Activa"
             />
           </div>
@@ -665,7 +665,7 @@ export default function SignupStep1() {
                     value={formData.vehicleNumber}
                     onChange={handleChange}
                     maxLength={10}
-                    className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 ${errors.vehicleNumber ? "border-red-500" : (vehicleNumberChecking ? "border-yellow-400" : (!errors.vehicleNumber && formData.vehicleNumber && /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$/.test(formData.vehicleNumber) ? "border-green-500" : "border-gray-300"))
+                    className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.vehicleNumber ? "border-red-500" : (vehicleNumberChecking ? "border-yellow-400" : (!errors.vehicleNumber && formData.vehicleNumber && /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$/.test(formData.vehicleNumber) ? "border-blue-500" : "border-gray-300"))
                       }`}
                     placeholder="e.g., MH12AB1234"
                   />
@@ -683,7 +683,7 @@ export default function SignupStep1() {
                       </svg>
                     )}
                     {!vehicleNumberChecking && !errors.vehicleNumber && formData.vehicleNumber && /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$/.test(formData.vehicleNumber) && (
-                      <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20">
+                      <svg className="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 20 20">
                         <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
                       </svg>
                     )}
@@ -706,7 +706,7 @@ export default function SignupStep1() {
                   value={formData.drivingLicenseNumber}
                   onChange={handleChange}
                   maxLength={16}
-                  className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 uppercase ${errors.drivingLicenseNumber ? "border-red-500" : "border-gray-300"
+                  className={`w-full px-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase ${errors.drivingLicenseNumber ? "border-red-500" : "border-gray-300"
                     }`}
                   placeholder="e.g., MH1220110012345"
                 />
@@ -727,13 +727,13 @@ export default function SignupStep1() {
                 value={formData.panNumber}
                 onChange={handleChange}
                 maxLength={10}
-                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 uppercase ${errors.panNumber ? "border-red-500" : panChecking ? "border-yellow-400" : (formData.panNumber && /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(formData.panNumber) && !errors.panNumber ? "border-green-500" : "border-gray-300")}`}
+                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase ${errors.panNumber ? "border-red-500" : panChecking ? "border-yellow-400" : (formData.panNumber && /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(formData.panNumber) && !errors.panNumber ? "border-blue-500" : "border-gray-300")}`}
                 placeholder="ABCDE1234F"
               />
               <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
                 {panChecking && <svg className="w-4 h-4 text-yellow-500 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>}
                 {!panChecking && errors.panNumber && <svg className="w-4 h-4 text-red-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/></svg>}
-                {!panChecking && !errors.panNumber && formData.panNumber && /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(formData.panNumber) && <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
+                {!panChecking && !errors.panNumber && formData.panNumber && /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(formData.panNumber) && <svg className="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
               </div>
             </div>
             {panChecking && <p className="text-yellow-600 text-xs mt-1">Checking availability...</p>}
@@ -753,13 +753,13 @@ export default function SignupStep1() {
                 onChange={handleChange}
                 maxLength={14}
                 inputMode="numeric"
-                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 ${errors.aadharNumber ? "border-red-500" : aadharChecking ? "border-yellow-400" : (formData.aadharNumber.replace(/\s/g, '').length === 12 && !errors.aadharNumber ? "border-green-500" : "border-gray-300")}`}
+                className={`w-full px-4 py-3 pr-10 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.aadharNumber ? "border-red-500" : aadharChecking ? "border-yellow-400" : (formData.aadharNumber.replace(/\s/g, '').length === 12 && !errors.aadharNumber ? "border-blue-500" : "border-gray-300")}`}
                 placeholder="1234 5678 9012"
               />
               <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
                 {aadharChecking && <svg className="w-4 h-4 text-yellow-500 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>}
                 {!aadharChecking && errors.aadharNumber && <svg className="w-4 h-4 text-red-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/></svg>}
-                {!aadharChecking && !errors.aadharNumber && formData.aadharNumber.replace(/\s/g, '').length === 12 && <svg className="w-4 h-4 text-green-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
+                {!aadharChecking && !errors.aadharNumber && formData.aadharNumber.replace(/\s/g, '').length === 12 && <svg className="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd"/></svg>}
               </div>
             </div>
             {aadharChecking && <p className="text-yellow-600 text-xs mt-1">Checking availability...</p>}
@@ -772,7 +772,7 @@ export default function SignupStep1() {
             disabled={isSubmitting || vehicleNumberChecking || aadharChecking || panChecking || emailChecking}
             className={`w-full py-4 rounded-lg font-bold text-white text-base transition-colors mt-6 ${isSubmitting || vehicleNumberChecking || aadharChecking || panChecking || emailChecking
               ? "bg-gray-400 cursor-not-allowed"
-              : "bg-[#00B761] hover:bg-[#00A055]"
+              : "bg-[#1F5FD8] hover:bg-[#1A4FB8]"
               }`}
           >
             {isSubmitting ? "Saving..." : (vehicleNumberChecking || aadharChecking || panChecking || emailChecking) ? "Checking..." : "Continue"}

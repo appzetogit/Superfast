@@ -6,6 +6,8 @@
 import apiClient from "@/services/api/axios";
 import { API_ENDPOINTS } from "@/services/api/config";
 import { searchAPI } from "@/services/api";
+import restaurantDefaultLogo from "@/assets/logo-restaurant.webp";
+import deliveryDefaultLogo from "@/assets/logo-delivery.webp";
 
 const SETTINGS_KEY = 'global_business_settings';
 
@@ -71,17 +73,23 @@ export const getDynamicFaviconUrl = (settings) => {
   return '/favicon.png';
 };
 
+// Built-in logos used until an admin uploads one in Global Application Settings > Portal Logos.
+const DEFAULT_PORTAL_LOGOS = {
+  restaurant: restaurantDefaultLogo,
+  delivery: deliveryDefaultLogo,
+};
+
 export const getDynamicLogoUrl = (settings, portalOverride = null) => {
-  if (!settings) return null;
-  
   const portal = String(portalOverride || '').toLowerCase();
   const path = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
   let candidates = [];
-  
+
   if (portal === 'delivery' || path.includes('/delivery')) {
-    candidates = [settings.portals?.delivery?.logo, settings.logo];
+    candidates = [settings?.portals?.delivery?.logo, DEFAULT_PORTAL_LOGOS.delivery];
   } else if (portal === 'restaurant' || path.includes('/restaurant')) {
-    candidates = [settings.portals?.restaurant?.logo, settings.logo];
+    candidates = [settings?.portals?.restaurant?.logo, DEFAULT_PORTAL_LOGOS.restaurant];
+  } else if (!settings) {
+    return null;
   } else if (portal === 'seller' || portal === 'vendor' || path.includes('/seller')) {
     candidates = [settings.portals?.seller?.logo, settings.logo];
   } else if (portal === 'admin' || path.includes('/admin')) {
