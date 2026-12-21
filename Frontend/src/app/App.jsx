@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react'
 import AppRoutes from './routes'
-import SplashScreen from '@/components/ui/SplashScreen'
 import LocationPermissionGate from '@shared/components/LocationPermissionGate'
 import SoundAlertGate from '@shared/components/SoundAlertGate'
 import { WifiOff, RefreshCw } from 'lucide-react'
@@ -95,16 +94,6 @@ function ApiStatusBanner() {
 }
 
 function App() {
-  const [showSplash, setShowSplash] = useState(() => {
-    const hasSeenSession = sessionStorage.getItem('hasSeenSplash')
-    return !hasSeenSession
-  })
-
-  const handleSplashComplete = () => {
-    sessionStorage.setItem('hasSeenSplash', 'true')
-    setShowSplash(false)
-  }
-
   useEffect(() => {
     const handleGlobalButtonClick = (e) => {
       const target = e.target
@@ -129,9 +118,8 @@ function App() {
       <OfflineBanner />
       <ApiStatusBanner />
       <AppRoutes />
-      {!showSplash && <LocationPermissionGate />}
-      {!showSplash && <SoundAlertGate />}
-      {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
+      <LocationPermissionGate />
+      <SoundAlertGate />
     </>
   )
 }

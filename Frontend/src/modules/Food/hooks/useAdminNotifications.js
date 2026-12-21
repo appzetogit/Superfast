@@ -321,6 +321,95 @@ const playAdminSound = () => {
   adminShared.audio.play().catch(() => {});
 };
 
+// ---- New-order alarm: rings in a loop on every admin page until the admin acknowledges it ----
+const ALARM_MAX_MS = 5 * 60 * 1000;
+const alarm = { audio: null, active: false, toastId: null, timer: null, unlockBound: false };
+
+const getAlarmAudio = () => {
+  if (!alarm.audio) {
+    alarm.audio = new window.Audio("/universfield-new-notification-036-485897.mp3");
+    alarm.audio.preload = "auto";
+    alarm.audio.loop = true;
+    alarm.audio.volume = 1;
+  }
+  return alarm.audio;
+};
+
+export const isAdminOrderAlarmActive = () => alarm.active;
+
+export const stopAdminOrderAlarm = () => {
+  alarm.active = false;
+  if (alarm.timer) {
+    window.clearTimeout(alarm.timer);
+    alarm.timer = null;
+  }
+  if (alarm.audio) {
+    alarm.audio.pause();
+    alarm.audio.currentTime = 0;
+  }
+  if (alarm.toastId != null) {
+    const id = alarm.toastId;
+    alarm.toastId = null;
+    import("sonner").then(({ toast }) => toast.dismiss(id)).catch(() => {});
+  }
+};
+
+const tryPlayAlarm = () => {
+  if (!alarm.active) return;
+  getAlarmAudio().play().catch(() => {});
+};
+
+// Browsers block autoplay until the page has had a tap/click; retry the pending alarm on the next one.
+const bindAlarmUnlock = () => {
+  if (alarm.unlockBound || typeof window === "undefined") return;
+  alarm.unlockBound = true;
+  const retry = () => tryPlayAlarm();
+  ["pointerdown", "keydown", "touchstart", "click"].forEach((evt) =>
+    window.addEventListener(evt, retry, { passive: true, capture: true }),
+  );
+  // Tab becoming visible again: audio may have been paused by the browser.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) tryPlayAlarm();
+  });
+  // Keep the loop alive if the browser pauses it (e.g. another app grabbed audio focus).
+  window.setInterval(() => {
+    if (alarm.active && alarm.audio?.paused) tryPlayAlarm();
+  }, 2000);
+};
+
+const startAdminOrderAlarm = (title, description, link) => {
+  if (typeof window === "undefined") return;
+  bindAlarmUnlock();
+  alarm.active = true;
+  tryPlayAlarm();
+  if (alarm.timer) window.clearTimeout(alarm.timer);
+  alarm.timer = window.setTimeout(stopAdminOrderAlarm, ALARM_MAX_MS);
+
+  if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden) {
+    try {
+      new Notification(title, { body: description, tag: "admin-new-order", renotify: true, requireInteraction: true });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  import("sonner").then(({ toast }) => {
+    if (alarm.toastId != null) toast.dismiss(alarm.toastId);
+    alarm.toastId = toast.success(title, {
+      description,
+      duration: Infinity,
+      onDismiss: () => stopAdminOrderAlarm(),
+      action: {
+        label: "Accept",
+        onClick: () => {
+          stopAdminOrderAlarm();
+          if (link) window.location.href = link;
+        },
+      },
+    });
+  }).catch(() => {});
+};
+
 const showAdminToast = (title, description, link, label = "Review") => {
   import("sonner").then(({ toast }) => {
     toast.success(title, {
@@ -333,9 +422,9 @@ const showAdminToast = (title, description, link, label = "Review") => {
 
 const handleAdminSocketEvent = (payload) => {
   if (payload?.type === "new_order") {
-    // The admin orders page rings its own alert loop for new orders.
-    if (!window.location.pathname.includes("/admin/food/orders")) playAdminSound();
-    showAdminToast(payload?.title || "🛒 New order received", payload?.message || "", payload?.link, "View");
+    startAdminOrderAlarm(payload?.title || "🛒 New order received", payload?.message || "", payload?.link);
+    adminShared.lastAt = 0;
+    dispatchAdminNotificationsUpdated();
     return;
   } else if (payload?.type === "delivery_partner_application") {
     const name = payload?.name || "Someone";

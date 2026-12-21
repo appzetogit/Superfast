@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { ValidationError } from '../../../../core/auth/errors.js';
+import { assertRestaurantPhoneAvailable } from '../../restaurant/services/restaurantPhone.service.js';
 import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { DeliverySupportTicket } from '../../delivery/models/supportTicket.model.js';
@@ -3077,8 +3078,22 @@ export async function updateRestaurantById(id, body = {}) {
         if (!/^\d{10}$/.test(national)) throw new ValidationError(`${label} must be a valid 10 digit number`);
         return national;
     };
-    if (body.ownerPhone !== undefined) doc.ownerPhone = normalizePhone(body.ownerPhone, 'Owner phone');
-    if (body.primaryContactNumber !== undefined) doc.primaryContactNumber = normalizePhone(body.primaryContactNumber, 'Primary contact number');
+    const last10Of = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+    if (body.ownerPhone !== undefined) {
+        const nextOwnerPhone = normalizePhone(body.ownerPhone, 'Owner phone');
+        // One phone number = one restaurant (OTP login looks the restaurant up by phone).
+        if (nextOwnerPhone && nextOwnerPhone !== last10Of(doc.ownerPhone)) {
+            await assertRestaurantPhoneAvailable(nextOwnerPhone, doc._id);
+        }
+        doc.ownerPhone = nextOwnerPhone;
+    }
+    if (body.primaryContactNumber !== undefined) {
+        const nextPrimary = normalizePhone(body.primaryContactNumber, 'Primary contact number');
+        if (nextPrimary && nextPrimary !== last10Of(doc.primaryContactNumber)) {
+            await assertRestaurantPhoneAvailable(nextPrimary, doc._id);
+        }
+        doc.primaryContactNumber = nextPrimary;
+    }
 
     if (body.pureVegRestaurant !== undefined) {
         doc.pureVegRestaurant = parseBooleanLike(body.pureVegRestaurant, 'pureVegRestaurant');
@@ -4222,6 +4237,10 @@ export async function createRestaurantByAdmin(body) {
         throw new ValidationError('Owner phone or primary contact number is required');
     }
 
+    await assertRestaurantPhoneAvailable(doc.ownerPhone || doc.primaryContactNumber);
+    if (doc.ownerPhone && doc.primaryContactNumber && doc.primaryContactNumber !== doc.ownerPhone) {
+        await assertRestaurantPhoneAvailable(doc.primaryContactNumber);
+    }
     const restaurant = await FoodRestaurant.create(doc);
     return restaurant.toObject();
 }

@@ -324,7 +324,7 @@ export const verifyRestaurantOtpAndLogin = async (phone, otp, fcmToken, platform
     ...(looseLast10 ? [{ [field]: { $regex: looseLast10 } }] : []),
   ];
 
-  const restaurant = await FoodRestaurant.findOne({
+  const matchedRestaurants = await FoodRestaurant.find({
     $or: [
       ...phoneOrFields("ownerPhone"),
       ...phoneOrFields("primaryContactNumber"),
@@ -333,6 +333,21 @@ export const verifyRestaurantOtpAndLogin = async (phone, otp, fcmToken, platform
       ...(digits ? [{ ownerPhoneDigits: { $in: [digits, last10] } }] : []),
     ],
   });
+  // The same number can exist on more than one restaurant (e.g. an old disabled one).
+  // Never let an arbitrary match win: prefer approved, then pending, then rejected;
+  // within the same status prefer a match on ownerPhone and then the most recently updated.
+  const statusRank = { approved: 0, pending: 1, rejected: 2 };
+  const ownerPhoneMatches = (r) => String(r.ownerPhone || "").replace(/\D/g, "").slice(-10) === last10;
+  const restaurant =
+    [...matchedRestaurants].sort((a, b) => {
+      const sa = statusRank[a.status] ?? 3;
+      const sb = statusRank[b.status] ?? 3;
+      if (sa !== sb) return sa - sb;
+      const oa = ownerPhoneMatches(a) ? 0 : 1;
+      const ob = ownerPhoneMatches(b) ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+    })[0] || null;
   if (!restaurant) {
     logger.warn(
       { phone, last10, db: mongoose.connection.name, restaurants: await FoodRestaurant.estimatedDocumentCount() },

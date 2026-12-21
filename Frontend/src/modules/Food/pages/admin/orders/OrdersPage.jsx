@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom"
 import io from "socket.io-client"
 import { FileText, Calendar, Package } from "lucide-react"
 import { adminAPI } from "@food/api"
+import { isAdminOrderAlarmActive } from "@food/hooks/useAdminNotifications"
 import { API_BASE_URL } from "@food/api/config"
 import { toast } from "sonner"
 import OrdersTopbar from "@food/components/admin/orders/OrdersTopbar"
@@ -105,6 +106,8 @@ export default function OrdersPage({ statusKey = "all" }) {
   }, [resolveAudioSource])
 
   const playDefaultRing = useCallback(() => {
+    // The global admin alarm (useAdminNotifications) now rings on every admin page until stopped.
+    if (isAdminOrderAlarmActive()) return
     playDeliveryStyleBuzz().then((played) => {
       if (played) return
 

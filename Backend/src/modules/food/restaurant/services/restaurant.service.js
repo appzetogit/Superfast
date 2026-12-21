@@ -5,6 +5,7 @@ import { FoodRestaurantOutletTimings } from '../models/outletTimings.model.js';
 import { toClientShape } from './outletTimings.service.js';
 import { uploadImageBuffer } from '../../../../services/cloudinary.service.js';
 import { ValidationError } from '../../../../core/auth/errors.js';
+import { assertRestaurantPhoneAvailable } from './restaurantPhone.service.js';
 import mongoose from 'mongoose';
 import { FoodZone } from '../../admin/models/zone.model.js';
 import { FoodOffer } from '../../admin/models/offer.model.js';
@@ -335,6 +336,8 @@ export const registerRestaurant = async (payload, files) => {
     if (!ownerPhoneLast10) {
         throw new ValidationError('Owner phone is invalid');
     }
+    // One phone number = one restaurant (OTP login looks the restaurant up by phone).
+    await assertRestaurantPhoneAvailable(ownerPhone);
 
     const restaurantNameNormalized = normalizeName(restaurantName);
     if (!restaurantNameNormalized) {
@@ -720,6 +723,7 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
             '';
 
         if (digits !== currentOwnerPhoneDigits) {
+            await assertRestaurantPhoneAvailable(digits, currentRestaurant._id);
             update.ownerPhone = digits;
             update.ownerPhoneDigits = digits;
             update.ownerPhoneLast10 = last10 || undefined;
