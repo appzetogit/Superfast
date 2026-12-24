@@ -388,7 +388,7 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onStatusU
   // Order as shown: parent data plus any item edits saved from this dialog.
   const viewOrder = itemOverrides ? { ...order, ...itemOverrides } : order
   const canEditItems =
-    ["placed", "preparing", "ready_for_pickup", "scheduled", "created", "confirmed"].includes(localRawStatus || resolveCanonicalRawStatus(order)) &&
+    ["placed", "preparing", "ready_for_pickup", "picked_up", "scheduled", "created", "confirmed"].includes(localRawStatus || resolveCanonicalRawStatus(order)) &&
     Array.isArray(viewOrder.items) &&
     viewOrder.items.length > 0 &&
     viewOrder.items.every((item) => item.itemId || item._id || item.id);
@@ -601,8 +601,10 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onStatusU
                               className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-slate-200 bg-white py-1 shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-1 duration-150"
                             >
                                                             {ADMIN_STATUS_OPTIONS.map((opt, idx) => {
-                                // Can't go backwards in the workflow; "Cancelled" is always available.
-                                const isOptionDisabled = currentIndex !== -1 && idx < currentIndex && opt.value !== 'cancelled_by_admin';
+                                // Can't go backwards in the workflow, except "Out For Delivery" -> "Ready".
+                                // "Cancelled" is always available.
+                                const canRevertToReady = currentStatus === 'picked_up' && opt.value === 'ready_for_pickup';
+                                const isOptionDisabled = currentIndex !== -1 && idx < currentIndex && opt.value !== 'cancelled_by_admin' && !canRevertToReady;
                                 const isSelected = opt.value === currentStatus;
                                 const hasDriver = Boolean(
                                   order?.deliveryPartnerName ||

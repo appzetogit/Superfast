@@ -6149,6 +6149,18 @@ export async function updateOrderStatusAdmin(orderId, adminId, orderStatus, canc
   const from = order.orderStatus;
   order.orderStatus = orderStatus;
 
+  // Pulled back from "Out For Delivery": the rider has to redo the pickup step.
+  if (from === 'picked_up' && orderStatus === 'ready_for_pickup') {
+    order.deliveryState = {
+      ...(order.deliveryState?.toObject?.() || order.deliveryState || {}),
+      currentPhase: 'en_route_to_pickup',
+      status: 'accepted',
+      reachedPickupAt: null,
+      pickedUpAt: null,
+      reachedDropAt: null,
+    };
+  }
+
   pushStatusHistory(order, {
     byRole: 'ADMIN',
     byId: adminId,
@@ -6236,6 +6248,7 @@ export async function updateOrderStatusAdmin(orderId, adminId, orderStatus, canc
         orderMongoId: order._id.toString(),
         orderId: order.orderId,
         orderStatus: order.orderStatus,
+        deliveryState: order.deliveryState,
         title: `Order ${order.orderId} updated by admin`,
         message: `Status changed to ${String(orderStatus).replace(/_/g, ' ')}`
       };
@@ -6446,7 +6459,7 @@ export async function updateOrderStatusAdmin(orderId, adminId, orderStatus, canc
 
 
 // ----- Admin: edit order items (e.g. restaurant is out of an item or adding extra items from menu) -----
-const ADMIN_ITEM_EDITABLE_STATUSES = ["scheduled", "placed", "created", "confirmed", "preparing", "ready_for_pickup"];
+const ADMIN_ITEM_EDITABLE_STATUSES = ["scheduled", "placed", "created", "confirmed", "preparing", "ready_for_pickup", "picked_up"];
 
 export async function updateOrderItemsAdmin(orderId, adminId, itemsInput = [], note = "") {
   if (!Array.isArray(itemsInput) || itemsInput.length === 0) {

@@ -58,6 +58,19 @@ export const initRazorpayPayment = async (options) => {
         contact: options.prefill?.contact || ''
       },
       notes: options.notes || {},
+      // Show UPI apps (GPay / PhonePe / Paytm) first so paying is one tap; other methods stay available.
+      config: {
+        display: {
+          blocks: {
+            upi: {
+              name: 'Pay via UPI',
+              instruments: [{ method: 'upi' }]
+            }
+          },
+          sequence: ['block.upi'],
+          preferences: { show_default_blocks: true }
+        }
+      },
       theme: {
         color: '#E23744'
       },

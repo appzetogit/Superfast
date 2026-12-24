@@ -2,7 +2,7 @@ import { useState, useEffect } from "react"
 import { motion } from "framer-motion"
 import { ArrowLeft } from "lucide-react"
 import SuperfastLogo from "@/assets/Logo.webp"
-import { loadBusinessSettings, getCachedSettings, getDynamicLogoUrl, getCompanyName } from "@common/utils/businessSettings"
+import { loadBusinessSettings, getCachedSettings, getDynamicLogoUrl, getPortalDefaultLogo, getCompanyName } from "@common/utils/businessSettings"
 import { SUPERFAST_BRAND } from "../constants/brand"
 
 const PORTAL_THEMES = {
@@ -27,12 +27,12 @@ const PORTAL_THEMES = {
     defaultSubtitle: "Seller Partner Portal",
   },
   restaurant: {
-    bg: "linear-gradient(135deg, #E02A1F 0%, #C8201A 50%, #A81812 100%)",
+    bg: "linear-gradient(135deg, #FF5A4A 0%, #F2402F 50%, #E02A1F 100%)",
     accent1: "#FF5A3C",
-    accent2: "#A81812",
-    waveStop1: "#FF8A5B",
-    waveStop2: "#E02A1F",
-    waveStop3: "#B51A14",
+    accent2: "#E02A1F",
+    waveStop1: "#FFA08A",
+    waveStop2: "#FF5A4A",
+    waveStop3: "#F2402F",
     title: "SUPER FAST",
     defaultSubtitle: "Restaurant Partner Portal",
   },
@@ -134,7 +134,8 @@ export default function AuthBrandHeader({
               alt="Superfast"
               className="w-full h-full object-contain drop-shadow-md rounded-2xl"
               onError={(e) => {
-                e.currentTarget.src = SuperfastLogo
+                const fallback = getPortalDefaultLogo(portalType) || SuperfastLogo
+                if (!e.currentTarget.src.endsWith(fallback)) e.currentTarget.src = fallback
               }}
             />
           </motion.div>
