@@ -44,17 +44,30 @@ const extractUrl = (val) => {
   return null;
 };
 
+// Built-in logos used until an admin uploads one in Global Application Settings > Portal Logos.
+const DEFAULT_PORTAL_LOGOS = {
+  restaurant: restaurantDefaultLogo,
+  delivery: deliveryDefaultLogo,
+};
+
+export const getPortalDefaultLogo = (portal) => DEFAULT_PORTAL_LOGOS[String(portal || '').toLowerCase()] || null;
+
 export const getDynamicFaviconUrl = (settings) => {
-  if (typeof window === 'undefined' || !settings) return '/favicon.png';
-  
+  if (typeof window === 'undefined') return '/favicon.png';
+
   const path = window.location.pathname.toLowerCase();
-  let candidates = [];
-  
+  // Restaurant and delivery portals always have a favicon (their own logo, or the built-in one).
   if (path.includes('/delivery')) {
-    candidates = [settings.portals?.delivery?.logo, settings.favicon, settings.logo];
-  } else if (path.includes('/restaurant')) {
-    candidates = [settings.portals?.restaurant?.logo, settings.favicon, settings.logo];
-  } else if (path.includes('/admin')) {
+    return extractUrl(settings?.portals?.delivery?.logo) || DEFAULT_PORTAL_LOGOS.delivery;
+  }
+  if (path.includes('/restaurant')) {
+    return extractUrl(settings?.portals?.restaurant?.logo) || DEFAULT_PORTAL_LOGOS.restaurant;
+  }
+  if (!settings) return '/favicon.png';
+
+  let candidates = [];
+
+  if (path.includes('/admin')) {
     candidates = [settings.favicon, settings.logo];
   } else if (path.includes('/seller')) {
     candidates = [settings.portals?.seller?.logo, settings.favicon, settings.logo];
@@ -71,12 +84,6 @@ export const getDynamicFaviconUrl = (settings) => {
     if (url) return url;
   }
   return '/favicon.png';
-};
-
-// Built-in logos used until an admin uploads one in Global Application Settings > Portal Logos.
-const DEFAULT_PORTAL_LOGOS = {
-  restaurant: restaurantDefaultLogo,
-  delivery: deliveryDefaultLogo,
 };
 
 export const getDynamicLogoUrl = (settings, portalOverride = null) => {
@@ -178,7 +185,7 @@ export const updateFavicon = (url) => {
       document.head.appendChild(link);
     }
     link.id = 'dynamic-favicon';
-    link.type = 'image/png';
+    link.type = targetUrl.split('?')[0].toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png';
     link.href = targetUrl;
   });
 };

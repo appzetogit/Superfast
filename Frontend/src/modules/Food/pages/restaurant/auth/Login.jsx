@@ -139,26 +139,26 @@ export default function RestaurantLogin() {
           <div className="text-center mb-5">
             <div className="flex items-center justify-center gap-3 mb-1.5">
               <div className="relative w-5 h-5">
-                <div className="absolute top-1 right-0 w-2.5 h-0.5 bg-[#E02A1F] transform rotate-45" />
-                <div className="absolute top-2.5 right-0 w-3 h-0.5 bg-[#E02A1F]" />
-                <div className="absolute top-4 right-0 w-2.5 h-0.5 bg-[#E02A1F] transform -rotate-45" />
+                <div className="absolute top-1 right-0 w-2.5 h-0.5 bg-[#F2402F] transform rotate-45" />
+                <div className="absolute top-2.5 right-0 w-3 h-0.5 bg-[#F2402F]" />
+                <div className="absolute top-4 right-0 w-2.5 h-0.5 bg-[#F2402F] transform -rotate-45" />
               </div>
               <h2 className="text-2xl font-black text-[#1c1c1c]">Welcome Back!</h2>
               <div className="relative w-5 h-5">
-                <div className="absolute top-1 left-0 w-2.5 h-0.5 bg-[#E02A1F] transform -rotate-45" />
-                <div className="absolute top-2.5 left-0 w-3 h-0.5 bg-[#E02A1F]" />
-                <div className="absolute top-4 left-0 w-2.5 h-0.5 bg-[#E02A1F] transform rotate-45" />
+                <div className="absolute top-1 left-0 w-2.5 h-0.5 bg-[#F2402F] transform -rotate-45" />
+                <div className="absolute top-2.5 left-0 w-3 h-0.5 bg-[#F2402F]" />
+                <div className="absolute top-4 left-0 w-2.5 h-0.5 bg-[#F2402F] transform rotate-45" />
               </div>
             </div>
             <p className="text-sm text-gray-500 font-medium">Login or Signup to restaurant partner account</p>
-            <div className="h-1 w-8 bg-[#E02A1F] mx-auto mt-2 rounded-full" />
+            <div className="h-1 w-8 bg-[#F2402F] mx-auto mt-2 rounded-full" />
           </div>
 
           <div className="space-y-5">
             <div className="space-y-4">
-              <div className="flex items-center border border-gray-200 rounded-xl p-1.5 bg-white focus-within:border-[#E02A1F] focus-within:ring-1 focus-within:ring-[#E02A1F] transition-all">
+              <div className="flex items-center border border-gray-200 rounded-xl p-1.5 bg-white focus-within:border-[#F2402F] focus-within:ring-1 focus-within:ring-[#F2402F] transition-all">
                 <div className="bg-[#FDE8E6] p-2 rounded-lg flex items-center justify-center shrink-0">
-                  <Phone className="w-4 h-4 text-[#E02A1F]" />
+                  <Phone className="w-4 h-4 text-[#F2402F]" />
                 </div>
                 <div className="flex items-center pl-2 pr-3 border-r border-gray-200">
                   <span className="text-sm text-gray-700 font-semibold">+91</span>
@@ -192,7 +192,7 @@ export default function RestaurantLogin() {
               onClick={handleSendOTP}
               disabled={!isValidPhone || isSending}
               className={`w-full py-3 rounded-xl font-bold text-base transition-all flex items-center justify-center gap-2 ${isValidPhone && !isSending
-                  ? "bg-[#E02A1F] hover:bg-[#C41E18] text-white shadow-lg shadow-[#E02A1F]/20 active:scale-[0.98]"
+                  ? "bg-[#F2402F] hover:bg-[#E02A1F] text-white shadow-lg shadow-[#F2402F]/20 active:scale-[0.98]"
                   : "bg-gray-100 cursor-not-allowed opacity-50 text-gray-400 shadow-none"
                 }`}
             >
@@ -217,7 +217,7 @@ export default function RestaurantLogin() {
             <button
               type="button"
               onClick={() => navigate("/food/restaurant/terms")}
-              className="bg-transparent border-0 p-0 text-[#E02A1F] font-bold hover:underline cursor-pointer"
+              className="bg-transparent border-0 p-0 text-[#F2402F] font-bold hover:underline cursor-pointer"
             >
               Terms &amp; Conditions
             </button>{" "}
@@ -225,7 +225,7 @@ export default function RestaurantLogin() {
             <button
               type="button"
               onClick={() => navigate("/food/restaurant/privacy")}
-              className="bg-transparent border-0 p-0 text-[#E02A1F] font-bold hover:underline cursor-pointer"
+              className="bg-transparent border-0 p-0 text-[#F2402F] font-bold hover:underline cursor-pointer"
             >
               Privacy Policy
             </button>
@@ -233,7 +233,7 @@ export default function RestaurantLogin() {
             <button
               type="button"
               onClick={() => navigate("/food/restaurant/support")}
-              className="bg-transparent border-0 p-0 text-[#E02A1F] font-bold hover:underline cursor-pointer"
+              className="bg-transparent border-0 p-0 text-[#F2402F] font-bold hover:underline cursor-pointer"
             >
               Support
             </button>
