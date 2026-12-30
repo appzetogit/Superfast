@@ -29,28 +29,32 @@ const getPhoneCandidates = (phone) => {
     ].filter(Boolean)));
 };
 
+const SMS_FAILED_MESSAGE = 'We could not send the OTP. Please try again.';
+
 /**
- * Sends SMS via SMS India Hub API
+ * Sends SMS via SMS India Hub API, or through the relay set in SMS_INDIA_HUB_URL.
+ * Throws when the SMS is not accepted, so the app never says "OTP sent" for a failed SMS.
  * @param {string} phone - 10-digit mobile number (will be prefixed with 91)
  * @param {string} otp
  */
 const sendSmsViaIndiaHub = async (phone, otp) => {
-    try {
-        // Normalize phone: extract last 10 digits and prefix with 91 country code
-        const digits = String(phone || '').replace(/\D/g, '');
-        const last10 = digits.slice(-10);
-        if (!last10 || last10.length < 10) {
-            logger.error(`[SMS] Invalid phone number provided: ${phone}`);
-            return;
-        }
-        const msisdn = `91${last10}`;
+    // Normalize phone: extract last 10 digits and prefix with 91 country code
+    const last10 = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (last10.length < 10) {
+        logger.error('[SMS] Invalid phone number provided');
+        throw new ValidationError('Enter a valid 10-digit mobile number');
+    }
+    const msisdn = `91${last10}`;
+    const maskedPhone = `******${last10.slice(-4)}`;
 
+    try {
         // Exact Approved DLT Template (Template ID: 1077469120018685234):
         // DLT pattern: "Your##var##,OTP for Login verification is ##var##. Please do not share this OTP with anyone.BGADEC"
         const message = `Your Superfast,OTP for Login verification is ${otp}. Please do not share this OTP with anyone.BGADEC`;
 
-        // SMS India Hub API URL (HTTPS)
-        const url = new URL('https://cloud.smsindiahub.in/vendorsms/pushsms.aspx');
+        // Direct address by default; SMS_INDIA_HUB_URL points to the Cloudflare Worker relay
+        const baseUrl = String(process.env.SMS_INDIA_HUB_URL || '').trim() || 'https://cloud.smsindiahub.in';
+        const url = new URL('/vendorsms/pushsms.aspx', baseUrl);
         url.searchParams.append('APIKey', config.smsApiKey);
         url.searchParams.append('sid', config.smsSenderId);
         url.searchParams.append('msisdn', msisdn);
@@ -69,32 +73,23 @@ const sendSmsViaIndiaHub = async (phone, otp) => {
             url.searchParams.append('DLT_TE_ID', config.smsDltTemplateId);
         }
 
-        logger.info(`[SMS] Sending OTP to ${msisdn} via SMS India Hub...`);
-        const response = await fetch(url.toString());
+        // No automatic retry: after a timeout the SMS may still arrive, and a retry would send it twice.
+        const response = await fetch(url.toString(), { signal: AbortSignal.timeout(15000) });
         const resultText = await response.text();
-        logger.info(`[SMS] Raw response for ${msisdn}: ${resultText}`);
 
-        // SMS India Hub often returns HTTP 200 OK even for errors — check response body
+        // SMS India Hub returns HTTP 200 even for refused SMS. Only ErrorCode 000 means accepted.
         let parsed = null;
-        try { parsed = JSON.parse(resultText); } catch (_) { /* plain text response is OK */ }
+        try { parsed = JSON.parse(resultText); } catch (_) { /* plain text means an error */ }
 
-        if (parsed && parsed.ErrorCode && parsed.ErrorCode !== '000') {
-            const errMsg = `SMS India Hub ERROR for ${phone}: [${parsed.ErrorCode}] ${parsed.ErrorMessage || resultText}`;
-            logger.error(errMsg);
-            // eslint-disable-next-line no-console
-            console.error(`❌ [SMS ERROR] ${errMsg}`);
-            if (parsed.ErrorCode === '006') {
-                // eslint-disable-next-line no-console
-                console.error('❌ [SMS ERROR] ErrorCode 006 = DLT Template mismatch. The message text must EXACTLY match your registered TRAI DLT template. Login to https://cloud.smsindiahub.in and verify the approved template text.');
-            }
-        } else if (!response.ok) {
-            logger.error(`SMS API HTTP error for ${phone}: ${response.status} – ${resultText}`);
-        } else {
-            logger.info(`✅ SMS sent successfully to ${msisdn}`);
+        if (!response.ok || parsed?.ErrorCode !== '000') {
+            throw new Error(`not accepted: HTTP ${response.status}, code ${parsed?.ErrorCode || 'none'}`);
         }
+        logger.info(`[SMS] Accepted for ${maskedPhone}`);
     } catch (error) {
-        logger.error(`Error sending SMS to ${phone}: ${error.message}`);
-        // Do NOT throw — OTP is already stored in DB; SMS failure should not block the flow
+        // Never log the request URL or the whole error: they can contain the API key and the OTP.
+        const reason = error.message?.startsWith('not accepted:') ? error.message : (error.cause?.code || error.name);
+        logger.error(`[SMS] Failed for ${maskedPhone}: ${reason}`);
+        throw new ValidationError(SMS_FAILED_MESSAGE);
     }
 };
 
